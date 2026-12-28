@@ -1,0 +1,33 @@
+name: release-v0.1.0
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Android artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: cnm13-android-apk
+          path: artifacts/android
+          run-id: 52347846834
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Download Windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: cnm13-windows-zip
+          path: artifacts/windows
+          run-id: 52347846834
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Create GitHub Release v0.1.0
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eux
+          find artifacts -type f -exec ls -lh {} \;
+          printf '%s\n' '## cnm13 v0.1.0' '' 'cnm13 多核心代理客户端第一期骨架版，由威软科技制作。' '' '### 本期状态' '- 第一期骨架版：Windows / Android 已可构建出包。' '- 核心逻辑单测 24/24 通过。' '- 尚未真机连通测通：未在真实设备上完成代理连通性验证，请勿视为可日常使用的稳定版。' '- iOS / 鸿蒙：待账号（开发者账号/签名条件未就绪），本期无 iOS/鸿蒙安装包。' '' '### 下载' '- Android：下载本 Release 的 APK 文件安装。' '- Windows：下载本 Release 的 Windows zip，解压后运行。' '' '构建来源：GitHub Actions run 52347846834（https://github.com/weiruankeji2025/cnm13/actions/runs/52347846834）' '' '### 许可证' '本项目采用 GPL-3.0 许可证，详见仓库 LICENSE 文件。' > /tmp/notes.md
+          cat /tmp/notes.md
+          gh release create v0.1.0 artifacts/android/* artifacts/windows/* --repo "$GITHUB_REPOSITORY" --title "cnm13 v0.1.0" --notes-file /tmp/notes.md --target main
