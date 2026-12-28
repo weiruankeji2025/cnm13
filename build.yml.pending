@@ -1,0 +1,93 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+# 说明：仓库目前只有 lib/ UI 骨架，android/、windows/ 只有说明文档，
+# 没有手写的平台工程。构建前用 flutter create 生成平台脚手架，
+# 生成前备份、生成后恢复手写的 lib/、pubspec.yaml、README.md，
+# 避免模板覆盖。sing-box 核心尚未接入，产物只是 UI 骨架包，
+# 不能当作可用代理客户端分发。
+
+jobs:
+  test-core:
+    name: 核心逻辑单测
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - name: dart test (cnm13_core)
+        working-directory: packages/cnm13_core
+        run: |
+          dart pub get
+          dart analyze
+          dart test
+
+  android:
+    name: Android APK (release)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: 生成 Android 平台脚手架（保护手写文件）
+        shell: bash
+        run: |
+          cp -r lib /tmp/cnm13-lib
+          cp pubspec.yaml /tmp/cnm13-pubspec.yaml
+          cp README.md /tmp/cnm13-README.md
+          flutter create --platforms=android --project-name cnm13 --org org.weiruan .
+          rm -rf lib test
+          mv /tmp/cnm13-lib lib
+          cp /tmp/cnm13-pubspec.yaml pubspec.yaml
+          cp /tmp/cnm13-README.md README.md
+      - run: flutter pub get
+      - run: flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cnm13-android-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+
+  windows:
+    name: Windows (release zip)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: 生成 Windows 平台脚手架（保护手写文件）
+        shell: bash
+        run: |
+          cp -r lib /tmp/cnm13-lib
+          cp pubspec.yaml /tmp/cnm13-pubspec.yaml
+          cp README.md /tmp/cnm13-README.md
+          flutter create --platforms=windows --project-name cnm13 --org org.weiruan .
+          rm -rf lib test
+          mv /tmp/cnm13-lib lib
+          cp /tmp/cnm13-pubspec.yaml pubspec.yaml
+          cp /tmp/cnm13-README.md README.md
+      - run: flutter pub get
+      - run: flutter build windows --release
+      - name: 打包 zip
+        shell: pwsh
+        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath cnm13-windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cnm13-windows-zip
+          path: cnm13-windows-x64.zip
+          if-no-files-found: error

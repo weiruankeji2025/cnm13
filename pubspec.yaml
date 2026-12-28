@@ -1,0 +1,27 @@
+name: cnm13
+description: "cnm13 — 威软科技多核心代理客户端（第一期 UI 骨架）"
+publish_to: "none"
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.5.0
+  # theme.dart 使用 CardThemeData / Color.withValues，需较新 Flutter。
+  flutter: ">=3.32.0"
+
+# 第一期只用 Flutter SDK 自带能力，不引入第三方包，
+# 避免在核心 API 未定型前把 UI 绑死在某个状态管理/存储方案上。
+# TODO(core): 与 packages/cnm13_core 对接时，再按其最终 API 决定
+# 是否以 path 依赖引入，并补充持久化（主题/订阅）所需的包。
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/logo.png

@@ -1,0 +1,48 @@
+{
+  "module": {
+    "name": "entry",
+    "type": "entry",
+    "description": "$string:module_desc",
+    "mainElement": "EntryAbility",
+    "deviceTypes": [
+      "phone",
+      "tablet",
+      "2in1"
+    ],
+    "deliveryWithInstall": true,
+    "installationFree": false,
+    "pages": "$profile:main_pages",
+    "abilities": [
+      {
+        "name": "EntryAbility",
+        "srcEntry": "./ets/entryability/EntryAbility.ets",
+        "description": "$string:EntryAbility_desc",
+        "label": "$string:EntryAbility_label",
+        // TODO: 放入 logo 后补 "icon": "$media:app_icon"。
+        "startWindowBackground": "$color:start_window_background",
+        "exported": true,
+        "skills": [
+          {
+            "entities": [
+              "entity.system.home"
+            ],
+            "actions": [
+              "action.system.home"
+            ]
+          }
+        ]
+      }
+    ],
+    // 权限说明（骨架阶段仅声明普通权限）：
+    // - INTERNET：订阅拉取、测延迟、核心出站。
+    // - VPN 相关权限不在此随意声明：鸿蒙 VPN Kit 需华为开发者账号
+    //   实名 + VPN 权限资格审核，通过后按官方文档补
+    //   extensionAbilities（VPN 类型）与对应权限，第二期处理。
+    //   未获批前本应用无法建立 TUN、无法上架分发。
+    "requestPermissions": [
+      {
+        "name": "ohos.permission.INTERNET"
+      }
+    ]
+  }
+}

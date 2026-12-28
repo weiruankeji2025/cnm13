@@ -1,0 +1,10 @@
+name: cnm13_core
+description: cnm13 core logic - subscription parsing, node model, sing-box config generation.
+version: 0.1.0
+publish_to: none
+environment:
+  sdk: ^3.0.0
+dependencies:
+  yaml: ^3.1.2
+dev_dependencies:
+  test: ^1.24.0

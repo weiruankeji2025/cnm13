@@ -1,0 +1,226 @@
+import 'dart:convert';
+import 'package:test/test.dart';
+import 'package:cnm13_core/cnm13_core.dart';
+
+String b64(String s) => base64.encode(utf8.encode(s));
+
+void main() {
+  group('share link parsing', () {
+    test('vmess', () {
+      final link = 'vmess://${b64(jsonEncode({
+            'v': '2',
+            'ps': 'JP-01',
+            'add': 'jp.example.com',
+            'port': '443',
+            'id': '11111111-2222-3333-4444-555555555555',
+            'aid': '0',
+            'net': 'ws',
+            'host': 'cdn.example.com',
+            'path': '/ws',
+            'tls': 'tls',
+            'sni': 'jp.example.com'
+          }))}';
+      final n = parseShareLink(link)!;
+      expect(n.protocol, Protocol.vmess);
+      expect(n.name, 'JP-01');
+      expect(n.server, 'jp.example.com');
+      expect(n.port, 443);
+      expect(n.network, 'ws');
+      expect(n.tls, isTrue);
+    });
+    test('vless reality', () {
+      final n = parseShareLink(
+          'vless://11111111-2222-3333-4444-555555555555@de.example.com:443?security=reality&pbk=PUBKEY&sid=abcd&flow=xtls-rprx-vision&sni=www.microsoft.com&type=tcp#DE-Reality')!;
+      expect(n.protocol, Protocol.vless);
+      expect(n.flow, 'xtls-rprx-vision');
+      expect(n.publicKey, 'PUBKEY');
+      expect(n.tls, isTrue);
+      expect(n.name, 'DE-Reality');
+    });
+    test('trojan', () {
+      final n = parseShareLink(
+          'trojan://secret@hk.example.com:443?sni=hk.example.com#HK-01')!;
+      expect(n.protocol, Protocol.trojan);
+      expect(n.password, 'secret');
+      expect(n.tls, isTrue);
+    });
+    test('ss SIP002', () {
+      final n = parseShareLink(
+          'ss://${b64('aes-256-gcm:mypass')}@sg.example.com:8388#SG-01')!;
+      expect(n.protocol, Protocol.shadowsocks);
+      expect(n.method, 'aes-256-gcm');
+      expect(n.password, 'mypass');
+      expect(n.port, 8388);
+    });
+    test('ss legacy', () {
+      final n = parseShareLink(
+          'ss://${b64('chacha20-ietf-poly1305:pw@us.example.com:443')}#US-01')!;
+      expect(n.method, 'chacha20-ietf-poly1305');
+      expect(n.server, 'us.example.com');
+    });
+    test('hysteria2 obfs', () {
+      final n = parseShareLink(
+          'hysteria2://pw@kr.example.com:443?obfs=salamander&obfs-password=obpw&sni=kr.example.com#KR-HY2')!;
+      expect(n.protocol, Protocol.hysteria2);
+      expect(n.obfs, 'salamander');
+      expect(n.obfsPassword, 'obpw');
+    });
+    test('tuic', () {
+      final n = parseShareLink(
+          'tuic://11111111-2222-3333-4444-555555555555:pw@tw.example.com:443?congestion_control=bbr#TW-TUIC')!;
+      expect(n.protocol, Protocol.tuic);
+      expect(n.password, 'pw');
+      expect(n.congestion, 'bbr');
+    });
+    test('socks', () {
+      final n = parseShareLink('socks://user:pass@127.0.0.1:1080#local')!;
+      expect(n.protocol, Protocol.socks);
+      expect(n.port, 1080);
+    });
+    test('invalid returns null', () {
+      expect(parseShareLink('not-a-link'), isNull);
+      expect(parseShareLink('vmess://!!!'), isNull);
+    });
+  });
+
+  group('subscription parsing', () {
+    test('base64 list', () {
+      final sub = b64(
+          'trojan://pw@a.example.com:443#A\nss://${b64('aes-128-gcm:pw')}@b.example.com:8388#B');
+      final nodes = parseSubscription(sub);
+      expect(nodes.length, 2);
+    });
+    test('clash yaml', () {
+      const yaml = '''
+proxies:
+  - name: JP-Clash
+    type: vless
+    server: jp.example.com
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+    tls: true
+    servername: jp.example.com
+    network: ws
+    ws-opts:
+      path: /ws
+      headers:
+        Host: cdn.example.com
+  - name: WG-01
+    type: wireguard
+    server: wg.example.com
+    port: 51820
+    ip: 172.16.0.2/32
+    private-key: PRIVKEY
+    public-key: PUBKEY
+''';
+      final nodes = parseSubscription(yaml);
+      expect(nodes.length, 2);
+      expect(nodes[0].network, 'ws');
+      expect(nodes[0].host, 'cdn.example.com');
+      expect(nodes[1].protocol, Protocol.wireguard);
+      expect(nodes[1].privateKey, 'PRIVKEY');
+    });
+    test('sing-box json', () {
+      final content = jsonEncode({
+        'outbounds': [
+          {
+            'type': 'trojan',
+            'tag': 'HK-SB',
+            'server': 'hk.example.com',
+            'server_port': 443,
+            'password': 'pw',
+            'tls': {'enabled': true, 'server_name': 'hk.example.com'}
+          },
+          {
+            'type': 'selector',
+            'tag': 'proxy',
+            'outbounds': ['HK-SB']
+          },
+        ]
+      });
+      final nodes = parseSubscription(content);
+      expect(nodes.length, 1);
+      expect(nodes.first.name, 'HK-SB');
+    });
+  });
+
+  group('config generation', () {
+    final nodes = [
+      parseShareLink(
+          'vless://11111111-2222-3333-4444-555555555555@de.example.com:443?security=reality&pbk=PUB&sid=ab&flow=xtls-rprx-vision&sni=www.microsoft.com#DE')!,
+      parseShareLink('trojan://pw@hk.example.com:443?sni=hk.example.com#HK')!,
+    ];
+    test('global mode final=proxy, selector default', () {
+      final c = generateSingBoxConfig(nodes, nodes[1].id, ProxyMode.global);
+      expect((c['route'] as Map)['final'], 'proxy');
+      final sel = (c['outbounds'] as List).first as Map;
+      expect(sel['default'], nodes[1].tag);
+      expect((c['outbounds'] as List).length, 5);
+    });
+    test('bypassCn has cn rule direct', () {
+      final c = generateSingBoxConfig(nodes, null, ProxyMode.bypassCn);
+      final rules = (c['route'] as Map)['rules'] as List;
+      expect(
+          rules.any((r) =>
+              (r as Map)['outbound'] == 'direct' && r['rule_set'] != null),
+          isTrue);
+    });
+    test('direct mode final=direct', () {
+      final c = generateSingBoxConfig(nodes, null, ProxyMode.direct);
+      expect((c['route'] as Map)['final'], 'direct');
+    });
+    test('rule mode blocks ads', () {
+      final c = generateSingBoxConfig(nodes, null, ProxyMode.rule);
+      final rules = (c['route'] as Map)['rules'] as List;
+      expect(rules.any((r) => (r as Map)['outbound'] == 'block'), isTrue);
+    });
+    test('reality outbound fields', () {
+      final c = generateSingBoxConfig(nodes, null, ProxyMode.global);
+      final ob = (c['outbounds'] as List)
+          .firstWhere((o) => (o as Map)['type'] == 'vless') as Map;
+      expect(((ob['tls'] as Map)['reality'] as Map)['public_key'], 'PUB');
+      expect(ob['flow'], 'xtls-rprx-vision');
+    });
+    test('tun inbound optional', () {
+      final c = generateSingBoxConfig(nodes, null, ProxyMode.global,
+          options: const ConfigOptions(tun: true));
+      expect((c['inbounds'] as List).any((i) => (i as Map)['type'] == 'tun'),
+          isTrue);
+    });
+    test('config is json encodable', () {
+      expect(
+          () => jsonEncode(generateSingBoxConfig(nodes, null, ProxyMode.rule)),
+          returnsNormally);
+    });
+  });
+
+  group('node store & latency', () {
+    test('crud + fastest', () {
+      final store = NodeStore();
+      final a = parseShareLink('trojan://pw@a.example.com:443#A')!
+        ..latencyMs = 300;
+      final b = parseShareLink('trojan://pw@b.example.com:443#B')!
+        ..latencyMs = 80;
+      store.addAll([a, b]);
+      expect(store.fastest()!.name, 'B');
+      expect(store.update(b.copy()..name = 'B2'), isTrue);
+      expect(store.byId(b.id)!.name, 'B2');
+      expect(store.remove(a.id), isTrue);
+      expect(store.nodes.length, 1);
+    });
+    test('latency levels', () {
+      expect(latencyLevel(100), LatencyLevel.good);
+      expect(latencyLevel(200), LatencyLevel.medium);
+      expect(latencyLevel(500), LatencyLevel.bad);
+      expect(latencyLevel(null), LatencyLevel.unknown);
+    });
+    test('json roundtrip', () {
+      final n = parseShareLink(
+          'hysteria2://pw@kr.example.com:443?obfs=salamander&obfs-password=x#KR')!;
+      final m = ProxyNode.fromJson(n.toJson());
+      expect(m.name, 'KR');
+      expect(m.obfsPassword, 'x');
+    });
+  });
+}
+

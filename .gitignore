@@ -1,0 +1,44 @@
+# Flutter / Dart
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+*.iml
+.idea/
+.vscode/
+
+# Android / iOS / Windows 构建产物
+android/app/build/
+ios/Pods/
+ios/.symlinks/
+windows/flutter/ephemeral/
+
+# 鸿蒙
+harmony/**/build/
+harmony/oh_modules/
+harmony/.hvigor/
+
+# 发布产物：默认忽略 dist 下的包，但封面与文章稿要进仓库追踪
+dist/*
+!dist/cover.png
+!dist/article.md
+*.apk
+*.aab
+*.zip
+*.hap
+*.app
+
+# 签名材料，绝不进仓库
+*.keystore
+*.jks
+*.p12
+*.cer
+*.mobileprovision
+key.properties
+
+# 系统文件
+.DS_Store
+Thumbs.db
