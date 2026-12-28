@@ -1,0 +1,39 @@
+name: unpack-source
+on:
+  push:
+    paths:
+      - '.github/workflows/unpack.yml'
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack cnm13 source
+        run: |
+          set -eux
+          rm -rf /tmp/unpack && mkdir -p /tmp/unpack
+          unzip -q cnm13-source.zip -d /tmp/unpack
+          rm -rf /tmp/unpack/__MACOSX
+          find /tmp/unpack -name '.DS_Store' -delete
+          find /tmp/unpack -type f | sort
+          SRC=/tmp/unpack
+          if [ ! -f "$SRC/README.md" ]; then
+            count=$(find /tmp/unpack -mindepth 1 -maxdepth 1 | wc -l)
+            if [ "$count" = "1" ]; then
+              only=$(find /tmp/unpack -mindepth 1 -maxdepth 1)
+              if [ -d "$only" ]; then SRC="$only"; fi
+            fi
+          fi
+          echo "SRC=$SRC"
+          find "$SRC" -type f | wc -l
+          rm cnm13-source.zip
+          rm .github/workflows/unpack.yml
+          cp -a "$SRC"/. .
+          git config user.name "weiruankeji2025"
+          git config user.email "weiruankeji2025@users.noreply.github.com"
+          git add -A
+          git status --short
+          git commit -m "cnm13 初始源码（46文件）"
+          git push
