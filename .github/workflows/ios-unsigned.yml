@@ -108,6 +108,9 @@ jobs:
         run: |
           gem install xcodeproj --no-document
           ruby dist/experimental/add_packet_tunnel.rb
+          # 诊断：#2 曾因 PRODUCT_NAME 为空产出裸 .appex，这里留痕核对
+          grep -E 'PRODUCT_NAME|PRODUCT_BUNDLE_IDENTIFIER|WRAPPER_EXTENSION' \
+            ios/Runner.xcodeproj/project.pbxproj | sort | uniq -c
       - run: flutter pub get
       # libbox xcframework：官方 sing-box 无预编译 xcframework 发布资产，
       # CI 不下载假核心；CoreEngine 占位会明确报错「核心尚未嵌入」。
@@ -120,7 +123,10 @@ jobs:
           set -euo pipefail
           app=$(find build/ios -maxdepth 3 -name 'Runner.app' | head -1)
           test -n "$app" || { echo '找不到 Runner.app'; find build/ios -maxdepth 3; exit 1; }
-          ls "$app/PlugIns" || echo '警告: 无 PlugIns，扩展未嵌入'
+          ls -la "$app/PlugIns" || true
+          test -d "$app/PlugIns/PacketTunnel.appex" || {
+            echo '错误: PlugIns/PacketTunnel.appex 不存在，扩展未嵌入或产物名异常'
+            find "$app" -maxdepth 3 -name '*.appex'; exit 1; }
           rm -rf Payload cnm13-ios-unsigned.ipa
           mkdir Payload
           cp -r "$app" Payload/
