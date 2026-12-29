@@ -1,0 +1,37 @@
+name: import-v083
+on:
+  push:
+    paths: ['.github/workflows/import-v083.yml']
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack v0.8.3 source zip over repo root
+        run: |
+          set -e
+          ls -la cnm13-source-v0.8.3.zip
+          rm -rf /tmp/src && mkdir -p /tmp/src
+          unzip -q cnm13-source-v0.8.3.zip -d /tmp/src
+          echo "--- zip top level ---"
+          ls -la /tmp/src
+          # 兼容 zip 内含一层 cnm13/ 或 cnm13-source-v0.8.3/ 目录的情况
+          SRC=/tmp/src
+          if [ ! -f "$SRC/pubspec.yaml" ]; then
+            for d in /tmp/src/*/; do
+              if [ -f "${d}pubspec.yaml" ]; then SRC="${d%/}"; break; fi
+            done
+          fi
+          echo "SRC=$SRC"
+          test -f "$SRC/pubspec.yaml"
+          grep -m1 '^version:' "$SRC/pubspec.yaml"
+          rsync -a --delete --exclude '.git/' --exclude '.github/' --exclude 'cnm13-source-v0.8.3.zip' "$SRC"/ ./
+          rm -f cnm13-source-v0.8.3.zip
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git status --short | head -100
+          git commit -m 'release: import cnm13 v0.8.3 source (zip upload)'
+          git push
