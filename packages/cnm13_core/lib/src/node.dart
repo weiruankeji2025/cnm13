@@ -75,7 +75,10 @@ class ProxyNode {
     this.favorite = false,
   });
 
-  String get tag => 'node-${id.length > 8 ? id.substring(0, 8) : id}';
+  /// sing-box outbound/endpoint tag。必须全 id 参与：
+  /// 截断会让同批导入的时间戳 id 撞 tag，核心直接拒绝启动
+  /// （2026-12-29 本机 sing-box 1.14.12 check 实测 duplicate tag）。
+  String get tag => 'node-${id.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_')}';
 
   Map<String, dynamic> toJson() => {
         'id': id,

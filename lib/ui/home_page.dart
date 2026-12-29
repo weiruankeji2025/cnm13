@@ -83,14 +83,14 @@ class HomePage extends StatefulWidget {
     super.key,
     required this.themeMode,
     required this.onThemeModeChanged,
-    this.bridge = const SampleCoreBridge(),
+    this.bridge,
   });
 
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onThemeModeChanged;
 
   /// 核心接口注入点；核心 API 定型后换成真实实现。
-  final CoreBridge bridge;
+  final CoreBridge? bridge;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -98,18 +98,27 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   _Section _section = _Section.home;
-  bool _connected = true;
+  bool _connected = false;
+  bool _busy = false;
   ProxyMode _mode = ProxyMode.bypassMainland;
-  bool _tunEnabled = true;
+  bool _tunEnabled = false;
   int _selectedNodeIndex = 0;
-  Duration _connectedFor = const Duration(hours: 1, minutes: 23, seconds: 45);
+  Duration _connectedFor = Duration.zero;
   Timer? _timer;
+  List<NodeItem> _nodes = List.of(_sampleNodes);
+  bool _hasRealNodes = false;
+  TrafficStats? _traffic;
+  TrafficStats? _prevTraffic;
+  double _downRate = 0;
+  double _upRate = 0;
+  late final CoreBridge _bridge = widget.bridge ?? RealCoreBridge();
 
   /// 本地暂存的订阅链接（第一期不联网拉取、不持久化）。
   /// TODO(core): 接入订阅拉取/解析与本地存储后替换。
   final List<String> _importedSubscriptions = [];
 
-  NodeItem get _selectedNode => _sampleNodes[_selectedNodeIndex];
+  NodeItem get _selectedNode =>
+      _nodes[_selectedNodeIndex.clamp(0, _nodes.length - 1)];
 
   @override
   void initState() {
@@ -126,10 +135,19 @@ class _HomePageState extends State<HomePage> {
   void _syncTimer() {
     _timer?.cancel();
     if (!_connected) return;
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) {
-        setState(() => _connectedFor += const Duration(seconds: 1));
-      }
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) async {
+      if (!mounted) return;
+      setState(() => _connectedFor += const Duration(seconds: 1));
+      final t = await _bridge.traffic();
+      if (!mounted || t == null) return;
+      setState(() {
+        if (_prevTraffic != null) {
+          _downRate = (t.downTotal - _prevTraffic!.downTotal).toDouble();
+          _upRate = (t.upTotal - _prevTraffic!.upTotal).toDouble();
+        }
+        _prevTraffic = t;
+        _traffic = t;
+      });
     });
   }
 
@@ -146,27 +164,53 @@ class _HomePageState extends State<HomePage> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
+  void _showError(Object e) {
+    final msg = e is CoreException ? e.message : '操作失败：$e';
+    showDialog<void>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('连接失败'),
+        content: SelectableText(msg),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('知道了'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _toggleConnection() async {
-    if (_connected) {
-      await widget.bridge.disconnect();
-      if (!mounted) return;
-      setState(() {
-        _connected = false;
-        _connectedFor = Duration.zero;
-      });
-    } else {
-      final ok = await widget.bridge.connect(_selectedNode);
-      if (!mounted) return;
-      if (!ok) {
-        _showMessage('连接失败（示例接口返回失败）');
-        return;
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      if (_connected) {
+        await _bridge.disconnect();
+        if (!mounted) return;
+        setState(() {
+          _connected = false;
+          _connectedFor = Duration.zero;
+          _traffic = null;
+          _prevTraffic = null;
+          _downRate = 0;
+          _upRate = 0;
+        });
+      } else {
+        await _bridge.connect(_selectedNode);
+        if (!mounted) return;
+        setState(() {
+          _connected = true;
+          _connectedFor = Duration.zero;
+        });
+        _showMessage('已连接 ${_selectedNode.name}，本地代理 127.0.0.1:2080');
       }
-      setState(() {
-        _connected = true;
-        _connectedFor = Duration.zero;
-      });
+    } catch (e) {
+      if (mounted) _showError(e);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+      _syncTimer();
     }
-    _syncTimer();
   }
 
   Future<void> _importSubscription() async {
@@ -175,10 +219,22 @@ class _HomePageState extends State<HomePage> {
       builder: (_) => const _ImportSubscriptionDialog(),
     );
     if (url == null || !mounted) return;
-    await widget.bridge.importSubscription(url);
-    if (!mounted) return;
-    setState(() => _importedSubscriptions.add(url));
-    _showMessage('订阅链接已暂存到本地列表（第一期未联网拉取）');
+    setState(() => _busy = true);
+    try {
+      final nodes = await _bridge.importSubscription(url);
+      if (!mounted) return;
+      setState(() {
+        _nodes = nodes;
+        _hasRealNodes = true;
+        _selectedNodeIndex = 0;
+        _importedSubscriptions.add(url);
+      });
+      _showMessage('订阅导入成功，共 ${nodes.length} 个节点');
+    } catch (e) {
+      if (mounted) _showError(e);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   @override
@@ -295,7 +351,7 @@ class _HomePageState extends State<HomePage> {
           Padding(
             padding: const EdgeInsets.all(16),
             child: Text(
-              '核心 sing-box（GPL-3.0）\ncnm13 v0.1.0 · 示例数据\n主题：默认亮色，可切换',
+              '核心 sing-box（GPL-3.0）\ncnm13 v0.2.0\n主题：默认亮色，可切换',
               style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
             ),
           ),
@@ -388,8 +444,9 @@ class _HomePageState extends State<HomePage> {
                 _buildPerksEntry(context),
                 const SizedBox(height: 8),
                 Text(
-                  '示例数据：时长为本地计时，流量/出口 IP/延迟均为占位，'
-                  '未连接真实代理核心。',
+                  _hasRealNodes
+                      ? '节点来自订阅解析；连接走 sing-box 核心，流量为核心实时统计。'
+                      : '当前为示例节点（不可连接），点「导入订阅」获取真实节点。',
                   style: TextStyle(
                     fontSize: 12,
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -436,8 +493,8 @@ class _HomePageState extends State<HomePage> {
                   Text(
                     _connected
                         ? '${_selectedNode.protocol} · 连接时长 $_durationText'
-                              ' · 出口 203.0.113.8（示例）'
-                        : '选择节点后点「连接」（第一期为示例流程）',
+                              ' · 本地代理 127.0.0.1:2080'
+                        : '选择节点后点「连接」',
                     style: TextStyle(
                       fontSize: 12,
                       color: scheme.onSurfaceVariant,
@@ -448,18 +505,27 @@ class _HomePageState extends State<HomePage> {
             ),
             const SizedBox(width: 12),
             FilledButton(
-              onPressed: _toggleConnection,
+              onPressed: _busy ? null : _toggleConnection,
               style: _connected
                   ? null
                   : FilledButton.styleFrom(
                       backgroundColor: AppColors.connectedGreen,
                     ),
-              child: Text(_connected ? '断开' : '连接'),
+              child: Text(_busy ? '处理中…' : (_connected ? '断开' : '连接')),
             ),
           ],
         ),
       ),
     );
+  }
+
+  String _fmtBytes(double b) {
+    if (b < 1024) return '${b.toStringAsFixed(0)} B';
+    if (b < 1024 * 1024) return '${(b / 1024).toStringAsFixed(1)} KB';
+    if (b < 1024 * 1024 * 1024) {
+      return '${(b / 1024 / 1024).toStringAsFixed(2)} MB';
+    }
+    return '${(b / 1024 / 1024 / 1024).toStringAsFixed(2)} GB';
   }
 
   Widget _buildTrafficCard(BuildContext context) {
@@ -492,16 +558,19 @@ class _HomePageState extends State<HomePage> {
         padding: const EdgeInsets.all(18),
         child: Row(
           children: [
-            // TODO(core): 接入核心实时流量统计后替换占位数值。
             stat(
               '↓',
-              _connected ? '12.4 MB/s' : '—',
-              _connected ? '下载 · 累计 1.86 GB（示例）' : '下载',
+              _connected ? '${_fmtBytes(_downRate)}/s' : '—',
+              _connected
+                  ? '下载 · 累计 ${_fmtBytes((_traffic?.downTotal ?? 0).toDouble())}'
+                  : '下载',
             ),
             stat(
               '↑',
-              _connected ? '1.2 MB/s' : '—',
-              _connected ? '上传 · 累计 214 MB（示例）' : '上传',
+              _connected ? '${_fmtBytes(_upRate)}/s' : '—',
+              _connected
+                  ? '上传 · 累计 ${_fmtBytes((_traffic?.upTotal ?? 0).toDouble())}'
+                  : '上传',
             ),
           ],
         ),
@@ -529,8 +598,12 @@ class _HomePageState extends State<HomePage> {
           selected: {_mode},
           onSelectionChanged: (selection) async {
             final mode = selection.first;
-            await widget.bridge.setProxyMode(mode);
-            if (mounted) setState(() => _mode = mode);
+            try {
+              await _bridge.setProxyMode(mode);
+              if (mounted) setState(() => _mode = mode);
+            } catch (e) {
+              if (mounted) _showError(e);
+            }
           },
         ),
         const SizedBox(width: 12),
@@ -540,8 +613,12 @@ class _HomePageState extends State<HomePage> {
           activeThumbColor: Colors.white,
           activeTrackColor: AppColors.connectedGreen,
           onChanged: (value) async {
-            await widget.bridge.setTunEnabled(value);
-            if (mounted) setState(() => _tunEnabled = value);
+            try {
+              await _bridge.setTunEnabled(value);
+              if (mounted) setState(() => _tunEnabled = value);
+            } catch (e) {
+              if (mounted) _showError(e);
+            }
           },
         ),
       ],
@@ -555,14 +632,16 @@ class _HomePageState extends State<HomePage> {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         const Text(
-          '节点 · 示例订阅（剩余 182 GB / 30 天）',
+          _hasRealNodes ? '节点 · 订阅共 ${_nodes.length} 个' : '节点 · 示例（导入订阅后替换）',
           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
         ),
         OutlinedButton(
           onPressed: () async {
-            await widget.bridge.testAllLatency(_sampleNodes);
+            _showMessage('正在测全部节点延迟…');
+            final updated = await _bridge.testAllLatency(_nodes);
             if (mounted) {
-              _showMessage('第一期为示例延迟，未发起真实测速');
+              setState(() => _nodes = updated);
+              _showMessage('延迟测试完成');
             }
           },
           child: const Text('测全部延迟'),
@@ -572,7 +651,7 @@ class _HomePageState extends State<HomePage> {
           child: const Text('导入订阅'),
         ),
         FilledButton(
-          onPressed: () => _showMessage('添加节点：待核心节点模型定型后接入'),
+          onPressed: _importSubscription,
           child: const Text('+ 添加节点'),
         ),
       ],
@@ -585,7 +664,7 @@ class _HomePageState extends State<HomePage> {
       clipBehavior: Clip.antiAlias,
       child: Column(
         children: [
-          for (var i = 0; i < _sampleNodes.length; i++) ...[
+          for (var i = 0; i < _nodes.length; i++) ...[
             if (i > 0) const Divider(height: 1),
             _buildNodeTile(context, i, scheme),
           ],
@@ -595,7 +674,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _buildNodeTile(BuildContext context, int index, ColorScheme scheme) {
-    final node = _sampleNodes[index];
+    final node = _nodes[index];
     final selected = index == _selectedNodeIndex;
     final latency = node.latencyMs;
     return Material(
@@ -687,10 +766,7 @@ class _HomePageState extends State<HomePage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              '已导入订阅（本地暂存）',
-              style: TextStyle(fontWeight: FontWeight.w700),
-            ),
+            const Text('已导入订阅', style: TextStyle(fontWeight: FontWeight.w700)),
             const SizedBox(height: 10),
             Wrap(
               spacing: 8,
@@ -718,7 +794,7 @@ class _HomePageState extends State<HomePage> {
       child: ListTile(
         leading: const Icon(Icons.redeem_outlined, color: AppColors.brandRed),
         title: const Text('薅羊毛'),
-        subtitle: const Text('免费节点 / 优惠信息入口（占位，第一期未接入数据）'),
+        subtitle: const Text('免费节点 / 优惠信息入口（占位，未接入数据）'),
         trailing: const Icon(Icons.chevron_right),
         onTap: () => setState(() => _section = _Section.perks),
       ),

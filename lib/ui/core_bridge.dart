@@ -1,17 +1,20 @@
-/// UI 与核心逻辑之间的接口层（第一期占位）。
+/// UI 与 sing-box 核心之间的真实接口层（v0.2.0）。
 ///
-/// 核心逻辑在 `packages/cnm13_core/` 并行开发中，API 尚未定型，
-/// 因此 UI 只依赖本文件定义的抽象接口 + 本地示例实现，
-/// 不直接 import 未定型的核心包，保证 UI 骨架可独立编译/迭代。
+/// - Windows/Linux/macOS：内置 sing-box 二进制子进程
+///   （cnm13_core 的 SingBoxProcess），配置校验不过不启动；
+/// - Android：MethodChannel -> Kotlin VpnService + libbox；
+/// - iOS/鸿蒙：未接入，连接时明确报错，不静默假装成功。
 ///
-/// TODO(core): 核心 API 定型后，在此新增一个真实实现
-/// （例如 `Cnm13CoreBridge implements CoreBridge`），
-/// 把连接/断开、模式、TUN、延迟测试、订阅拉取与解析、
-/// 实时流量统计接到 cnm13_core / sing-box，并替换
-/// [SampleCoreBridge] 的注入点（见 home_page.dart）。
+/// 核心为 sing-box（GPL-3.0，https://github.com/SagerNet/sing-box）。
 library;
 
-/// 代理模式（与效果图四模式一致）。
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:cnm13_core/cnm13_core.dart' as core;
+import 'package:flutter/services.dart';
+
 enum ProxyMode {
   global('全局'),
   bypassMainland('绕过大陆'),
@@ -19,75 +22,335 @@ enum ProxyMode {
   direct('直连');
 
   const ProxyMode(this.label);
-
   final String label;
+
+  core.ProxyMode get coreMode => switch (this) {
+    ProxyMode.global => core.ProxyMode.global,
+    ProxyMode.bypassMainland => core.ProxyMode.bypassCn,
+    ProxyMode.rule => core.ProxyMode.rule,
+    ProxyMode.direct => core.ProxyMode.direct,
+  };
 }
 
-/// 节点（第一期为 UI 示例数据模型）。
-///
-/// TODO(core): 与核心的节点模型对齐后，此类应改为核心模型
-/// 或在此做一层字段映射，不要在 UI 里散落协议细节。
 class NodeItem {
   const NodeItem({
     required this.name,
     required this.protocol,
     required this.address,
     this.latencyMs,
+    this.coreNode,
   });
 
   final String name;
   final String protocol;
-
-  /// 形如 `jp1.example.com:443` 的示例地址。
   final String address;
-
-  /// 延迟（毫秒）；null 表示未测/超时未知。
   final int? latencyMs;
+
+  /// 真实节点（订阅解析而来）；null 表示示例节点，不可连接。
+  final core.ProxyNode? coreNode;
+
+  NodeItem withLatency(int? ms) => NodeItem(
+    name: name,
+    protocol: protocol,
+    address: address,
+    latencyMs: ms,
+    coreNode: coreNode,
+  );
+
+  factory NodeItem.fromCore(core.ProxyNode n) => NodeItem(
+    name: n.name,
+    protocol: n.protocol.name,
+    address: '${n.server}:${n.port}',
+    latencyMs: n.latencyMs,
+    coreNode: n,
+  );
 }
 
-/// UI 需要核心提供的能力清单。
+class TrafficStats {
+  const TrafficStats({required this.upTotal, required this.downTotal});
+  final int upTotal;
+  final int downTotal;
+}
+
+class CoreException implements Exception {
+  CoreException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
 abstract interface class CoreBridge {
-  /// 连接到 [node]，成功返回 true。
-  Future<bool> connect(NodeItem node);
-
-  /// 断开当前连接。
+  Future<void> connect(NodeItem node);
   Future<void> disconnect();
-
-  /// 切换代理模式。
   Future<void> setProxyMode(ProxyMode mode);
-
-  /// 开关 TUN 模式（各平台权限/驱动要求不同，见各平台 README）。
   Future<void> setTunEnabled(bool enabled);
-
-  /// 测试全部节点延迟，返回更新了 latencyMs 的节点列表。
   Future<List<NodeItem>> testAllLatency(List<NodeItem> nodes);
 
-  /// 导入订阅链接；第一期只做本地暂存，不发起网络请求。
-  Future<void> importSubscription(String url);
+  /// 拉取并解析订阅，返回真实节点列表；失败抛 [CoreException]。
+  Future<List<NodeItem>> importSubscription(String url);
+
+  /// 真实累计流量（Clash API /connections）；未连接返回 null。
+  Future<TrafficStats?> traffic();
 }
 
-/// 本地示例实现：不联网、不启动任何代理核心。
-///
-/// 所有方法只模拟成功返回，UI 上的时长/流量均为占位展示，
-/// 不得据此宣称真实连接可用。
-class SampleCoreBridge implements CoreBridge {
-  const SampleCoreBridge();
+class RealCoreBridge implements CoreBridge {
+  RealCoreBridge();
+
+  static const _channel = MethodChannel('org.weiruan.cnm13/core');
+  static const _mixedPort = 2080;
+  static const _clashPort = 9090;
+
+  ProxyMode _mode = ProxyMode.bypassMainland;
+  bool _tun = false;
+  NodeItem? _current;
+  core.SingBoxProcess? _process;
+  final List<String> _recentLogs = [];
+
+  bool get _isDesktop =>
+      Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+
+  String _locateBinary() {
+    final exeName = Platform.isWindows ? 'sing-box.exe' : 'sing-box';
+    final candidates = <String>[
+      if (Platform.environment['CNM13_SINGBOX'] != null)
+        Platform.environment['CNM13_SINGBOX']!,
+      '${File(Platform.resolvedExecutable).parent.path}${Platform.pathSeparator}$exeName',
+      '${Directory.current.path}${Platform.pathSeparator}$exeName',
+      exeName, // PATH
+    ];
+    for (final c in candidates) {
+      if (c == exeName || File(c).existsSync()) return c;
+    }
+    return exeName;
+  }
+
+  Directory _configDir() {
+    final base =
+        Platform.environment['APPDATA'] ??
+        Platform.environment['HOME'] ??
+        Directory.systemTemp.path;
+    final dir = Directory(
+      '$base${Platform.pathSeparator}.cnm13${Platform.pathSeparator}core',
+    );
+    dir.createSync(recursive: true);
+    return dir;
+  }
+
+  Map<String, dynamic> _configFor(NodeItem node, {required bool tun}) {
+    final n = node.coreNode!;
+    return core.generateSingBoxConfig(
+      [n],
+      n.id,
+      _mode.coreMode,
+      options: core.ConfigOptions(
+        mixedPort: _mixedPort,
+        tun: tun,
+        clashApiPort: _clashPort,
+      ),
+    );
+  }
 
   @override
-  Future<bool> connect(NodeItem node) async => true;
+  Future<void> connect(NodeItem node) async {
+    if (node.coreNode == null) {
+      throw CoreException('示例节点不能连接，请先「导入订阅」获取真实节点。');
+    }
+    if (Platform.isAndroid) {
+      final config = _configFor(node, tun: true);
+      try {
+        await _channel.invokeMethod('start', {
+          'config': jsonEncode(config),
+          'nodeName': node.name,
+        });
+      } on PlatformException catch (e) {
+        throw CoreException('安卓核心启动失败：${e.message ?? e.code}');
+      } on MissingPluginException {
+        throw CoreException('安卓核心未接入（libbox/VpnService 缺失），无法连接。');
+      }
+      _current = node;
+      return;
+    }
+    if (!_isDesktop) {
+      throw CoreException(
+        '${Platform.operatingSystem} 核心尚未接入（待开发者账号/权限审核），无法连接。',
+      );
+    }
+    final binary = _locateBinary();
+    final process = core.SingBoxProcess(binaryPath: binary);
+    final version = await process.version();
+    if (version == null) {
+      throw CoreException(
+        '找不到 sing-box 核心（$binary）。请确认安装包完整，或把 sing-box 放到程序目录。',
+      );
+    }
+    final configPath =
+        '${_configDir().path}${Platform.pathSeparator}config.json';
+    final config = _configFor(node, tun: _tun);
+    final (ok, out) = await process.writeAndCheck(configPath, config);
+    if (!ok) {
+      throw CoreException('核心配置校验失败：$out');
+    }
+    _recentLogs.clear();
+    process.logs.listen((line) {
+      _recentLogs.add(line);
+      if (_recentLogs.length > 30) _recentLogs.removeAt(0);
+    });
+    await _process?.stop();
+    final started = await process.start(configPath);
+    if (!started) {
+      throw CoreException(
+        'sing-box 启动失败。最近日志：\n${_recentLogs.take(5).join('\n')}',
+      );
+    }
+    _process = process;
+    // 等 Clash API 就绪，确认核心真起来了再报已连接。
+    for (var i = 0; i < 25; i++) {
+      if (!process.isRunning) {
+        throw CoreException(
+          'sing-box 启动后退出。最近日志：\n${_recentLogs.take(5).join('\n')}',
+        );
+      }
+      if (await _clashVersion() != null) {
+        _current = node;
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    await process.stop();
+    _process = null;
+    throw CoreException(
+      'sing-box 启动超时（Clash API 未就绪）。最近日志：\n${_recentLogs.take(5).join('\n')}',
+    );
+  }
+
+  Future<String?> _clashVersion() async {
+    try {
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 1);
+      final req = await client.getUrl(
+        Uri.parse('http://127.0.0.1:$_clashPort/version'),
+      );
+      final resp = await req.close();
+      final body = await resp.transform(utf8.decoder).join();
+      client.close(force: true);
+      if (resp.statusCode != 200) return null;
+      return (jsonDecode(body) as Map)['version'] as String?;
+    } catch (_) {
+      return null;
+    }
+  }
 
   @override
-  Future<void> disconnect() async {}
+  Future<void> disconnect() async {
+    _current = null;
+    if (Platform.isAndroid) {
+      try {
+        await _channel.invokeMethod('stop');
+      } on PlatformException catch (e) {
+        throw CoreException('安卓核心停止失败：${e.message ?? e.code}');
+      } on MissingPluginException {
+        // 未接入时无事可停。
+      }
+      return;
+    }
+    await _process?.stop();
+    _process = null;
+  }
+
+  Future<void> _restartIfConnected() async {
+    final node = _current;
+    if (node == null) return;
+    await disconnect();
+    await connect(node);
+  }
 
   @override
-  Future<void> setProxyMode(ProxyMode mode) async {}
+  Future<void> setProxyMode(ProxyMode mode) async {
+    _mode = mode;
+    await _restartIfConnected();
+  }
 
   @override
-  Future<void> setTunEnabled(bool enabled) async {}
+  Future<void> setTunEnabled(bool enabled) async {
+    _tun = enabled;
+    await _restartIfConnected();
+  }
 
   @override
-  Future<List<NodeItem>> testAllLatency(List<NodeItem> nodes) async => nodes;
+  Future<List<NodeItem>> testAllLatency(List<NodeItem> nodes) async {
+    return Future.wait(
+      nodes.map((node) async {
+        final n = node.coreNode;
+        if (n == null) return node.withLatency(null);
+        final sw = Stopwatch()..start();
+        try {
+          final socket = await Socket.connect(
+            n.server,
+            n.port,
+            timeout: const Duration(seconds: 3),
+          );
+          sw.stop();
+          socket.destroy();
+          return node.withLatency(sw.elapsedMilliseconds);
+        } catch (_) {
+          return node.withLatency(null);
+        }
+      }),
+    );
+  }
 
   @override
-  Future<void> importSubscription(String url) async {}
+  Future<List<NodeItem>> importSubscription(String url) async {
+    String body;
+    final uri = Uri.tryParse(url);
+    if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+      try {
+        final client = HttpClient()
+          ..connectionTimeout = const Duration(seconds: 15)
+          ..userAgent = 'cnm13/0.2.0';
+        final req = await client.getUrl(uri);
+        final resp = await req.close();
+        body = await resp.transform(utf8.decoder).join();
+        client.close(force: true);
+        if (resp.statusCode != 200) {
+          throw CoreException('订阅拉取失败：HTTP ${resp.statusCode}');
+        }
+      } on CoreException {
+        rethrow;
+      } catch (e) {
+        throw CoreException('订阅拉取失败：$e');
+      }
+    } else {
+      body = url; // 直接粘贴的分享链接/订阅文本
+    }
+    final nodes = core.parseSubscription(body);
+    if (nodes.isEmpty) {
+      throw CoreException('订阅里没解析到节点，请确认链接有效且格式受支持。');
+    }
+    return nodes.map(NodeItem.fromCore).toList();
+  }
+
+  @override
+  Future<TrafficStats?> traffic() async {
+    if (_current == null) return null;
+    // Android 与桌面统一走核心 Clash API（127.0.0.1:9090）。
+    try {
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 1);
+      final req = await client.getUrl(
+        Uri.parse('http://127.0.0.1:$_clashPort/connections'),
+      );
+      final resp = await req.close();
+      final body = await resp.transform(utf8.decoder).join();
+      client.close(force: true);
+      if (resp.statusCode != 200) return null;
+      final j = jsonDecode(body) as Map;
+      return TrafficStats(
+        upTotal: (j['uploadTotal'] as num?)?.toInt() ?? 0,
+        downTotal: (j['downloadTotal'] as num?)?.toInt() ?? 0,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
 }

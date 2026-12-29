@@ -25,3 +25,15 @@
 - [x] 专属封面 dist/cover.png（1200x630 目视自查）、文章稿 dist/article.md、LICENSE GPL-3.0、README logo/署名、.gitignore。
 - [ ] 本机 Flutter 构建：克隆的 Flutter SDK 内容触发执行风险检查，已停止且未运行/未使用该 SDK，Android APK 未在本机出包；Windows exe 本机 Linux 不能构建。待用户确认是否继续使用该 SDK，或推送 GitHub 后走 Actions 出包。
 - [ ] GitHub 建仓推送与 weiruan.org 发文：需浏览器登录操作（gh 未登录），交回主代理走浏览器；源码包见 dist/cnm13-source.zip。
+
+## 2026-12-29 v0.2.0 接 sing-box 核心
+- [x] 下载官方 sing-box v1.14.12（Linux/Windows amd64），SHA256 与官方 release digest 一致；Linux 版实跑 version 正常。
+- [x] 本机链路实测：cnm13_core 生成 direct/chain(SOCKS 节点)/全协议示例配置，`sing-box check` 全过；双实例 mixed->SOCKS 节点->本地 HTTP，SOCKS5 与 HTTP 代理均 200；Clash API /version /traffic /connections 正常。脚本 packages/cnm13_core/tool/e2e_local.dart + e2e_local.sh。
+- [x] 实测发现并修复：①缺 route.default_domain_resolver 核心拒绝启动；②WireGuard 旧 outbound 格式被拒，改 endpoints；③节点 tag 截断碰撞 duplicate tag，改全 id；④全局/直连带远程规则集导致启动依赖代理下载，改按模式带；⑤download_detour 弃用改 http_client。
+- [x] 核心单测 28/28（新增 1.14 兼容回归 4 项），dart analyze 无问题。
+- [x] UI 真实接口：RealCoreBridge（桌面子进程启停/校验/Clash API 就绪确认、安卓 MethodChannel、订阅真实拉取解析、真实 TCP 测延迟、流量实时统计、失败弹窗）。示例节点不可连接。
+- [x] Windows CI：下载官方 sing-box windows 包、校验 SHA256、内置 exe+dll+LICENSE 进 zip。
+- [x] Android 代码：android-src/ 原创 Kotlin（MainActivity VPN 授权 + Cnm13VpnService libbox PlatformInterface 全方法 + TUN fd + protect + 默认网络监控 + 接口枚举），CI 从官方 v1.14.12 构建 libbox AAR（Go 1.26.12/NDK 28）并 javap 核签名后注入构建。注入脚本 patch_android.py 已用假脚手架验证幂等。
+- [ ] Actions 双构建实跑结果（待主代理浏览器推送后看）；Kotlin 签名以 CI javap/编译结果为准，失败需按日志修。
+- [ ] 真实订阅节点连通、安卓真机 VPN、Windows 真机连接（待用户测试订阅/真机）；本机沙箱外网出口受限，example.com 经代理未通不作配置结论。
+- [ ] iOS/鸿蒙仍待开发者账号。

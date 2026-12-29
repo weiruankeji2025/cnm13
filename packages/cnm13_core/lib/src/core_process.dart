@@ -46,7 +46,8 @@ class SingBoxProcess {
       String configPath, Map<String, dynamic> config) async {
     final file = File(configPath);
     await file.parent.create(recursive: true);
-    await file.writeAsString(const JsonEncoder.withIndent('  ').convert(config));
+    await file
+        .writeAsString(const JsonEncoder.withIndent('  ').convert(config));
     try {
       final r = await Process.run(binaryPath, checkArgs(configPath));
       final out = '${r.stdout}${r.stderr}'.trim();
@@ -91,8 +92,7 @@ class SingBoxProcess {
     _process = null;
     if (p != null) {
       p.kill();
-      await p.exitCode.timeout(const Duration(seconds: 3),
-          onTimeout: () {
+      await p.exitCode.timeout(const Duration(seconds: 3), onTimeout: () {
         p.kill(ProcessSignal.sigkill);
         return -9;
       });

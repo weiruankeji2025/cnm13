@@ -222,5 +222,47 @@ proxies:
       expect(m.obfsPassword, 'x');
     });
   });
-}
 
+  group('sing-box 1.14 compat (v0.2.0 本机实测回归)', () {
+    test('global/direct 不带远程规则集，bypass/rule 才带', () {
+      final nodes = [parseShareLink('trojan://pw@a.example.com:443#A')!];
+      for (final mode in [ProxyMode.global, ProxyMode.direct]) {
+        final c = generateSingBoxConfig(nodes, null, mode);
+        expect((c['route'] as Map).containsKey('rule_set'), isFalse);
+        expect(c.containsKey('http_clients'), isFalse);
+      }
+      final c = generateSingBoxConfig(nodes, null, ProxyMode.bypassCn);
+      expect(((c['route'] as Map)['rule_set'] as List).length, 2);
+      expect((c['route'] as Map)['default_http_client'], 'rule-set-client');
+    });
+    test('default_domain_resolver 与 clash_api', () {
+      final c = generateSingBoxConfig(const [], null, ProxyMode.direct);
+      expect((c['route'] as Map)['default_domain_resolver'], 'dns-local');
+      final api = ((c['experimental'] as Map)['clash_api'] as Map);
+      expect(api['external_controller'], '127.0.0.1:9090');
+    });
+    test('wireguard 走 endpoints 不进 outbounds', () {
+      final wg = ProxyNode(
+          id: 'wg1',
+          name: 'WG',
+          protocol: Protocol.wireguard,
+          server: 'wg.example.com',
+          port: 51820,
+          privateKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+          peerPublicKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+          localAddress: '172.16.0.2/32');
+      final c = generateSingBoxConfig([wg], wg.id, ProxyMode.global);
+      expect((c['endpoints'] as List).length, 1);
+      expect(
+          (c['outbounds'] as List)
+              .any((o) => (o as Map)['type'] == 'wireguard'),
+          isFalse);
+    });
+    test('同批节点 tag 不碰撞', () {
+      final nodes = parseSubscription(
+          'trojan://pw@a.example.com:443#A\ntrojan://pw@b.example.com:443#B\ntrojan://pw@c.example.com:443#C');
+      final tags = nodes.map((n) => n.tag).toSet();
+      expect(tags.length, nodes.length);
+    });
+  });
+}
