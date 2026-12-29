@@ -113,3 +113,14 @@ UI 构建需 Flutter SDK，见 [docs/BUILD.md](docs/BUILD.md)。
   构建链风险都大；本版安卓保持 sing-box，选 Xray 时连接提示切回。
 - Xray 下 TUN 暂不可用（路线图第 4 项），Mux/TFO/TLS Fragment 是
   sing-box 专有设置、Xray 下忽略。核心选择是设备专属设置，不同步。
+
+## Code signing policy
+
+Free code signing for this project is provided by the [SignPath Foundation](https://signpath.org/), and signing is performed using [SignPath.io](https://signpath.io/).
+
+- **Signed artifacts:** Windows builds / release binaries of cnm13 published from this repository.
+- **Approver:** The repository owner (weiruankeji2025) approves each signing request; only builds from this repository's source code are signed.
+
+### Privacy
+
+cnm13 does not collect user data. Optional account sync uses zero-knowledge encryption: synced data is encrypted on the client before upload and cannot be read by the server.
