@@ -1,0 +1,44 @@
+name: import-v084
+on:
+  push:
+    paths: ['.github/workflows/import-v084.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unzip v0.8.4 source over repo (preserve add_packet_tunnel.rb)
+        run: |
+          set -e
+          ls -la cnm13-source-v0.8.4.zip
+          mkdir -p /tmp/src /tmp/keep
+          cp dist/experimental/add_packet_tunnel.rb /tmp/keep/add_packet_tunnel.rb
+          unzip -q cnm13-source-v0.8.4.zip -d /tmp/src
+          echo "--- zip top level ---"
+          ls -la /tmp/src
+          ROOT=/tmp/src
+          if [ ! -f "$ROOT/pubspec.yaml" ]; then
+            SUB=$(find /tmp/src -maxdepth 2 -name pubspec.yaml | head -1)
+            ROOT=$(dirname "$SUB")
+          fi
+          echo "ROOT=$ROOT"
+          test -f "$ROOT/pubspec.yaml"
+          grep -m1 '^version:' "$ROOT/pubspec.yaml"
+          rsync -a --delete --exclude '.git' --exclude '.github' --exclude 'cnm13-source-v0.8.4.zip' "$ROOT/" ./
+          if [ ! -f dist/experimental/add_packet_tunnel.rb ]; then
+            mkdir -p dist/experimental
+            cp /tmp/keep/add_packet_tunnel.rb dist/experimental/add_packet_tunnel.rb
+            echo "restored dist/experimental/add_packet_tunnel.rb"
+          fi
+          test -f dist/experimental/add_packet_tunnel.rb
+          ls -la dist/experimental/add_packet_tunnel.rb
+          rm -f cnm13-source-v0.8.4.zip
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short | head -50
+          git commit -m "cnm13 v0.8.4: import source (personal center), preserve add_packet_tunnel.rb" || echo "nothing to commit"
+          git push
