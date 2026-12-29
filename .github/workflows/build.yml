@@ -233,7 +233,7 @@ jobs:
           Get-ChildItem $dst | Select-Object Name,Length
           if (Test-Path cnm13-windows.zip) { Remove-Item cnm13-windows.zip }
           Compress-Archive -Path "$dst/*" -DestinationPath cnm13-windows-x64.zip -Force
-          Get-Item cnm13-windows.zip | Select-Object Name,Length
+          Get-Item cnm13-windows-x64.zip | Select-Object Name,Length
       - uses: actions/upload-artifact@v4
         with:
           name: cnm13-windows-zip
