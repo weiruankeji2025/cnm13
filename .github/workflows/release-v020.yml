@@ -44,4 +44,4 @@ jobs:
           Android app-release.apk；Windows cnm13-windows-x64.zip（含 sing-box.exe）。iOS/鸿蒙待开发者账号无包。不卖节点不内置订阅。GPL-3.0。
           EOF
           sed -i 's/^          //' /tmp/notes.md
-          gh release create v0.2.0 dist/app-release.apk dist/cnm13-windows-x64.zip --target 1cacb42 --title "cnm13 v0.2.0" --notes-file /tmp/notes.md --latest
+          gh release create v0.2.0 dist/app-release.apk dist/cnm13-windows-x64.zip --title "cnm13 v0.2.0" --notes-file /tmp/notes.md --latest
