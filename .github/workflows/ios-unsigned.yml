@@ -52,19 +52,57 @@ jobs:
         shell: bash
         run: |
           python3 - <<'PY'
-          import pathlib
+          import pathlib, re, sys
           p = pathlib.Path('ios/Runner/AppDelegate.swift')
           s = p.read_text()
-          if 'CoreChannel.register' not in s:
-              anchor = 'GeneratedPluginRegistrant.register(with: self)'
-              assert anchor in s, 'AppDelegate 锚点不存在，按实际生成文件修'
+          print('--- AppDelegate.swift 原文 ---')
+          print(s)
+          print('--- 原文结束 ---')
+          if 'CoreChannel.register' in s:
+              print('已注册，跳过'); sys.exit(0)
+          # 新版 Flutter（隐式引擎）：didInitializeImplicitFlutterEngine 里
+          # GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+          m = re.search(r'(GeneratedPluginRegistrant\.register\(with:\s*engineBridge\.pluginRegistry\))', s)
+          if m:
+              s = s[:m.end()] + '''
+              if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "CoreChannel") {
+                  CoreChannel.register(binaryMessenger: registrar.messenger())
+              }''' + s[m.end():]
+              p.write_text(s); print('按隐式引擎锚点注入'); sys.exit(0)
+          # 旧版：register(with: self) + window rootViewController
+          anchor = 'GeneratedPluginRegistrant.register(with: self)'
+          if anchor in s:
               s = s.replace(anchor, anchor + '''
               if let controller = window?.rootViewController as? FlutterViewController {
                   CoreChannel.register(binaryMessenger: controller.binaryMessenger)
               }''')
-              p.write_text(s)
-          print('AppDelegate 通道注册已注入')
+              p.write_text(s); print('按旧版锚点注入'); sys.exit(0)
+          # 兜底：任意 register(with: ...) 行后插入 registrar 写法
+          m = re.search(r'GeneratedPluginRegistrant\.register\(with:[^)]*\)', s)
+          if m:
+              s = s[:m.end()] + '''
+              if let controller = window?.rootViewController as? FlutterViewController {
+                  CoreChannel.register(binaryMessenger: controller.binaryMessenger)
+              }''' + s[m.end():]
+              p.write_text(s); print('按通用 register 锚点注入'); sys.exit(0)
+          # 最后兜底：在类闭合大括号前插入 application 方法
+          idx = s.rstrip().rfind('}')
+          method = '''
+              override func application(
+                  _ application: UIApplication,
+                  didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+              ) -> Bool {
+                  let result = super.application(application, didFinishLaunchingWithOptions: launchOptions)
+                  if let controller = window?.rootViewController as? FlutterViewController {
+                      CoreChannel.register(binaryMessenger: controller.binaryMessenger)
+                  }
+                  return result
+              }
+          '''
+          s = s[:idx] + method + s[idx:]
+          p.write_text(s); print('兜底插入 application 方法')
           PY
+          echo '--- 注入后 ---'; cat ios/Runner/AppDelegate.swift
       - name: 注入 PacketTunnel 扩展 target
         shell: bash
         run: |

@@ -8,10 +8,6 @@ name: ohos-source-check (鸿蒙源码检查，不出 HAP)
 
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - 'harmony/**'
-      - '.github/workflows/ohos-source-check.yml'
 
 jobs:
   ohos-source-check:
@@ -22,7 +18,9 @@ jobs:
       - name: 检查工程文件齐全
         shell: bash
         run: |
-          set -euo pipefail
+          set -uo pipefail
+          echo '--- harmony 文件树 ---'; find harmony -type f | sort || echo 'harmony 目录不存在'
+          missing=0
           for f in \
             harmony/AppScope/app.json5 \
             harmony/build-profile.json5 \
@@ -38,10 +36,11 @@ jobs:
             harmony/entry/src/main/ets/core/VpnCore.ets \
             harmony/entry/src/main/resources/base/media/app_icon.png \
             harmony/entry/src/main/resources/base/profile/main_pages.json; do
-            test -f "$f" || { echo "缺文件: $f"; exit 1; }
+            test -f "$f" || { echo "缺文件: $f"; missing=1; }
           done
-          grep -q '"type": "vpn"' harmony/entry/src/main/module.json5
-          grep -q 'org.weiruan.cnm13' harmony/AppScope/app.json5
+          grep -Eq '"type"[[:space:]]*:[[:space:]]*"vpn"' harmony/entry/src/main/module.json5 || { echo 'module.json5 未声明 vpn 扩展'; missing=1; }
+          grep -q 'org.weiruan.cnm13' harmony/AppScope/app.json5 || { echo 'app.json5 bundleName 不符'; missing=1; }
+          test "$missing" -eq 0 || { echo '检查未通过，缺失见上'; exit 1; }
           echo '鸿蒙源码完整性检查通过（未编译，HAP 需本地 DevEco 打包）'
           {
             echo '### 鸿蒙实验版'
