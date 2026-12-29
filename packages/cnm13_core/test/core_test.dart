@@ -144,6 +144,75 @@ proxies:
     });
   });
 
+  group('smart import (v0.2.2)', () {
+    final vmessJson = jsonEncode({
+      'v': '2',
+      'ps': 'JP-bare',
+      'add': 'jp.example.com',
+      'port': '443',
+      'id': '11111111-2222-3333-4444-555555555555',
+      'aid': '0',
+      'net': 'tcp',
+      'tls': 'tls',
+    });
+
+    test('裸 base64 vmess（无 vmess:// 前缀）', () {
+      final bare = b64(vmessJson);
+      final n = parseShareLink(bare)!;
+      expect(n.protocol, Protocol.vmess);
+      expect(n.name, 'JP-bare');
+      expect(n.server, 'jp.example.com');
+      expect(n.port, 443);
+      expect(parseSubscription(bare).length, 1);
+      expect(classifyImportInput(bare), ImportKind.nodes);
+      // 裸 JSON 同样识别。
+      expect(parseShareLink(vmessJson)!.protocol, Protocol.vmess);
+      expect(classifyImportInput(vmessJson), ImportKind.nodes);
+    });
+
+    test('多行链接批量添加（含裸 base64 一行）', () {
+      final input = [
+        'vless://11111111-2222-3333-4444-555555555555@de.example.com:443?security=tls#DE',
+        'trojan://pw@hk.example.com:443?sni=hk.example.com#HK',
+        b64(vmessJson),
+        'ss://${b64('aes-128-gcm:pw')}@b.example.com:8388#B',
+      ].join('\n');
+      final nodes = parseSubscription(input);
+      expect(nodes.length, 4);
+      expect(nodes.map((n) => n.protocol), [
+        Protocol.vless,
+        Protocol.trojan,
+        Protocol.vmess,
+        Protocol.shadowsocks,
+      ]);
+      expect(classifyImportInput(input), ImportKind.nodes);
+    });
+
+    test('订阅 URL 识别为订阅拉取', () {
+      expect(classifyImportInput('https://sub.example.com/link?token=abc'),
+          ImportKind.subscriptionUrl);
+      expect(classifyImportInput('http://sub.example.com/sub'),
+          ImportKind.subscriptionUrl);
+      // 带 userinfo 的 http 是代理节点，不是订阅。
+      expect(classifyImportInput('http://user:pass@127.0.0.1:8080#local'),
+          ImportKind.nodes);
+    });
+
+    test('单个节点链接与识别不了的输入', () {
+      expect(
+          classifyImportInput('vmess://${b64(vmessJson)}'), ImportKind.nodes);
+      expect(
+          classifyImportInput(
+              'hysteria2://pw@hy.example.com:443?sni=hy.example.com#HY'),
+          ImportKind.nodes);
+      expect(classifyImportInput(''), ImportKind.unknown);
+      expect(classifyImportInput('随便一段文字'), ImportKind.unknown);
+      expect(classifyImportInput(b64('hello world, not a node')),
+          ImportKind.unknown);
+      expect(supportedImportFormats, contains('vmess://'));
+    });
+  });
+
   group('config generation', () {
     final nodes = [
       parseShareLink(

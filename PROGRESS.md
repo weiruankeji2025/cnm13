@@ -1,5 +1,16 @@
 # cnm13 第一期进度
 
+## 2026-12-29 v0.2.2 导入智能识别
+- 用户实测：裸 base64 vmess 内容（无 vmess:// 前缀）粘进导入订阅框被拒。已修：核心层 classifyImportInput 智能识别——http/https 单链接=订阅拉取；vmess/vless/trojan/ss/hysteria2/tuic/socks 链接、裸 base64 vmess、裸 vmess JSON、多行链接=直接解析添加；识别不了才报错并列支持格式。
+- 导入订阅与添加节点两弹窗共用同一校验，提示文案写全协议含 vmess；订阅导入节点链接时追加不覆盖、只有订阅 URL 才替换并记录。
+- 版本 0.2.2+4，核心单测 32/32（新增裸 base64/多行/订阅 URL/未知 4 项），核心 analyze 无问题。真实节点连通/真机仍待测。
+
+## 2026-12-29 v0.2.1 删除示例节点
+- 用户实测批评 v0.2.0 打开有示例节点+假延迟。已彻底删除 Flutter 与鸿蒙端示例节点、假延迟、自动选择假策略组，lib/ 与 harmony/entry 无 example.com。
+- 首次打开节点为空：空状态引导「导入订阅 / 添加节点链接」，说明不内置不卖节点需自备；无节点时连接按钮与测延迟禁用。
+- 添加节点改为粘贴分享链接真实解析；其他占位文案改真实空状态。流量未连接显示 —，连接后核心实时统计。
+- 版本 0.2.1+3，核心测试 28/28，analyze 无问题，dart format 过。真实订阅/真机仍待测。
+
 ## 工具链实测（2026-12-29）
 - 本机原有：Node 24、Python 3.12、git、clang、cmake；无 Flutter/Dart/Java/Android SDK/Go。
 - 已装 Dart SDK 3.14.5 到 workspace/tools/dart-sdk（轻量，实测可用）。

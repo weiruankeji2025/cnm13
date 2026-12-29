@@ -1,4 +1,4 @@
-/// UI 与 sing-box 核心之间的真实接口层（v0.2.0）。
+/// UI 与 sing-box 核心之间的真实接口层（v0.2.2）。
 ///
 /// - Windows/Linux/macOS：内置 sing-box 二进制子进程
 ///   （cnm13_core 的 SingBoxProcess），配置校验不过不启动；
@@ -46,7 +46,7 @@ class NodeItem {
   final String address;
   final int? latencyMs;
 
-  /// 真实节点（订阅解析而来）；null 表示示例节点，不可连接。
+  /// 真实节点（订阅/链接解析而来）。
   final core.ProxyNode? coreNode;
 
   NodeItem withLatency(int? ms) => NodeItem(
@@ -86,7 +86,8 @@ abstract interface class CoreBridge {
   Future<void> setTunEnabled(bool enabled);
   Future<List<NodeItem>> testAllLatency(List<NodeItem> nodes);
 
-  /// 拉取并解析订阅，返回真实节点列表；失败抛 [CoreException]。
+  /// 智能导入：订阅 URL 拉取解析；节点链接/裸 base64/多行直接解析。
+  /// 返回真实节点列表；失败抛 [CoreException]。
   Future<List<NodeItem>> importSubscription(String url);
 
   /// 真实累计流量（Clash API /connections）；未连接返回 null。
@@ -153,7 +154,7 @@ class RealCoreBridge implements CoreBridge {
   @override
   Future<void> connect(NodeItem node) async {
     if (node.coreNode == null) {
-      throw CoreException('示例节点不能连接，请先「导入订阅」获取真实节点。');
+      throw CoreException('没有可连接的节点，请先导入订阅或添加节点。');
     }
     if (Platform.isAndroid) {
       final config = _configFor(node, tun: true);
@@ -302,12 +303,13 @@ class RealCoreBridge implements CoreBridge {
   @override
   Future<List<NodeItem>> importSubscription(String url) async {
     String body;
-    final uri = Uri.tryParse(url);
-    if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+    final uri = Uri.tryParse(url.trim());
+    if (core.classifyImportInput(url) == core.ImportKind.subscriptionUrl &&
+        uri != null) {
       try {
         final client = HttpClient()
           ..connectionTimeout = const Duration(seconds: 15)
-          ..userAgent = 'cnm13/0.2.0';
+          ..userAgent = 'cnm13/0.2.2';
         final req = await client.getUrl(uri);
         final resp = await req.close();
         body = await resp.transform(utf8.decoder).join();
@@ -321,11 +323,11 @@ class RealCoreBridge implements CoreBridge {
         throw CoreException('订阅拉取失败：$e');
       }
     } else {
-      body = url; // 直接粘贴的分享链接/订阅文本
+      body = url; // 直接粘贴的节点链接/裸 base64/多行/订阅文本
     }
     final nodes = core.parseSubscription(body);
     if (nodes.isEmpty) {
-      throw CoreException('订阅里没解析到节点，请确认链接有效且格式受支持。');
+      throw CoreException('没解析到节点，请确认内容有效。${core.supportedImportFormats}');
     }
     return nodes.map(NodeItem.fromCore).toList();
   }

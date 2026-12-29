@@ -5,7 +5,7 @@
 威软科技多核心代理客户端。四端一致（Windows / Android / iOS / 鸿蒙），默认亮色主题，可切换深色/跟随系统。
 核心使用开源 [sing-box](https://github.com/SagerNet/sing-box)（GPL-3.0，保留署名）。界面与代码为自有实现，不照搬任何现有客户端。
 
-> 状态：v0.2.0。Windows 内置 sing-box 子进程、Android libbox+VpnService 已接入代码，
+> 状态：v0.2.2。导入订阅/添加节点智能识别：订阅 URL、vmess/vless/trojan/ss/hysteria2/tuic/socks 节点链接、裸 base64 vmess、多行批量粘贴均可。无示例节点，不内置节点。Windows 内置 sing-box 子进程、Android libbox+VpnService 已接入代码，
 > 本机已用官方 sing-box 1.14.12 实测配置校验与本地链路转发（见 PROGRESS.md）；
 > 真实订阅节点连通与真机 VPN 待用户测试订阅/真机复测，不要当稳定版日常用。
 

@@ -13,7 +13,47 @@ String _b64decode(String s) {
   return utf8.decode(base64.decode(t));
 }
 
+/// 导入框支持的格式说明（UI 提示文案共用）。
+const supportedImportFormats =
+    '支持：http/https 订阅链接，或节点链接 vmess:// vless:// trojan:// '
+    'ss:// hysteria2:// tuic:// socks://，也支持裸 base64 的 vmess '
+    '内容（无 vmess:// 前缀）和多行链接批量粘贴';
+
+/// 导入输入的智能识别结果。
+enum ImportKind {
+  /// 单个 http/https 链接：按订阅拉取。
+  subscriptionUrl,
+
+  /// 节点链接 / 裸 base64 / 多行链接 / 订阅文本内容：直接解析添加。
+  nodes,
+
+  /// 识别不了。
+  unknown,
+}
+
+/// 智能识别导入框输入：订阅 URL、单个/多行节点链接、裸 base64 vmess 等。
+ImportKind classifyImportInput(String input) {
+  final text = input.trim();
+  if (text.isEmpty) return ImportKind.unknown;
+  final tokens = text.split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+  if (tokens.length == 1) {
+    final uri = Uri.tryParse(tokens.single);
+    if (uri != null &&
+        (uri.scheme == 'http' || uri.scheme == 'https') &&
+        uri.host.isNotEmpty &&
+        uri.userInfo.isEmpty) {
+      return ImportKind.subscriptionUrl;
+    }
+  }
+  if (parseSubscription(text).isNotEmpty) return ImportKind.nodes;
+  return ImportKind.unknown;
+}
+
 /// Parse one share link. Returns null if unsupported/invalid.
+///
+/// 除 vmess:// vless:// trojan:// ss:// hysteria2:// tuic:// socks://
+/// 等带前缀链接外，也接受裸 base64 的 vmess 内容（解码后为 vmess JSON，
+/// 无 vmess:// 前缀，用户从 v2ray 客户端复制时常见）和裸 vmess JSON。
 ProxyNode? parseShareLink(String link, {String? group}) {
   final s = link.trim();
   try {
@@ -35,14 +75,43 @@ ProxyNode? parseShareLink(String link, {String? group}) {
       // subscription URLs are fetched by caller, not parsed here.
       return _uriNode(s, Protocol.http, group);
     }
+    // 裸 vmess JSON 或裸 base64 vmess（无 vmess:// 前缀）。
+    final bare = _tryBareVmess(s, group);
+    if (bare != null) return bare;
   } catch (_) {
     return null;
   }
   return null;
 }
 
+/// 尝试把裸 vmess JSON / 裸 base64（解码后为 vmess JSON）解析为节点。
+ProxyNode? _tryBareVmess(String s, String? group) {
+  String? jsonText;
+  if (s.startsWith('{')) {
+    jsonText = s;
+  } else if (RegExp(r'^[A-Za-z0-9+/=_-]+$').hasMatch(s) && s.length >= 20) {
+    try {
+      jsonText = _b64decode(s);
+    } catch (_) {
+      return null;
+    }
+  }
+  if (jsonText == null || !jsonText.trimLeft().startsWith('{')) return null;
+  try {
+    final j = jsonDecode(jsonText);
+    if (j is Map<String, dynamic> && j['add'] != null && j['port'] != null) {
+      return _vmessJson(j, group);
+    }
+  } catch (_) {}
+  return null;
+}
+
 ProxyNode _vmess(String s, String? group) {
   final j = jsonDecode(_b64decode(s.substring(8))) as Map<String, dynamic>;
+  return _vmessJson(j, group);
+}
+
+ProxyNode _vmessJson(Map<String, dynamic> j, String? group) {
   final net = (j['net'] as String?) ?? 'tcp';
   return ProxyNode(
     id: _newId(),
@@ -157,41 +226,58 @@ ProxyNode _ss(String s, String? group) {
 }
 
 /// Parse subscription content: base64 list, plain link list, Clash YAML, or sing-box JSON.
-List<ProxyNode> parseSubscription(String content, {String? group}) {
+///
+/// 也接受直接粘贴的单个/多行节点链接、裸 base64 vmess（解码后为 vmess
+/// JSON 或节点链接列表），供导入框智能识别共用。
+List<ProxyNode> parseSubscription(String content, {String? group}) =>
+    _parseSubscription(content, group: group, depth: 0);
+
+List<ProxyNode> _parseSubscription(String content,
+    {String? group, required int depth}) {
   final text = content.trim();
-  if (text.isEmpty) return [];
-  // sing-box JSON
+  if (text.isEmpty || depth > 2) return [];
+  // sing-box JSON / 裸 vmess JSON
   if (text.startsWith('{')) {
     try {
       final j = jsonDecode(text) as Map<String, dynamic>;
-      if (j['outbounds'] is List)
+      if (j['outbounds'] is List) {
         return parseSingBoxOutbounds(j['outbounds'] as List, group: group);
+      }
+      if (j['add'] != null && j['port'] != null) {
+        return [_vmessJson(j, group)];
+      }
     } catch (_) {}
   }
   // Clash YAML
   if (text.contains('proxies:')) {
     try {
-      return parseClashYaml(text, group: group);
+      final nodes = parseClashYaml(text, group: group);
+      if (nodes.isNotEmpty) return nodes;
     } catch (_) {}
   }
-  // plain links?
-  var lines =
-      text.split(RegExp(r'\s+')).where((e) => e.contains('://')).toList();
-  if (lines.isEmpty) {
-    try {
-      final decoded = _b64decode(text.replaceAll(RegExp(r'\s'), ''));
-      lines = decoded
-          .split(RegExp(r'\s+'))
-          .where((e) => e.contains('://'))
-          .toList();
-    } catch (_) {
-      return [];
-    }
-  }
-  return lines
+  // 单个/多行节点链接，或每行一个裸 base64 vmess。
+  final tokens = text.split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+  final nodes = tokens
+      .where((l) {
+        // 无 userinfo 的 http/https 是订阅链接，不是 http 代理节点。
+        final uri = Uri.tryParse(l);
+        return !(uri != null &&
+            (uri.scheme == 'http' || uri.scheme == 'https') &&
+            uri.userInfo.isEmpty);
+      })
       .map((l) => parseShareLink(l, group: group))
       .whereType<ProxyNode>()
       .toList();
+  if (nodes.isNotEmpty) return nodes;
+  // 整体是 base64 订阅体（可能带换行）：解码后递归，
+  // 解码结果可以是链接列表、单个 vmess JSON、Clash YAML 等。
+  try {
+    final decoded = _b64decode(text.replaceAll(RegExp(r'\s'), ''));
+    if (decoded.trim() != text) {
+      return _parseSubscription(decoded, group: group, depth: depth + 1);
+    }
+  } catch (_) {}
+  return [];
 }
 
 List<ProxyNode> parseSingBoxOutbounds(List outbounds, {String? group}) {

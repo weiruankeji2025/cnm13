@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cnm13_core/cnm13_core.dart' as core;
 import 'package:flutter/material.dart';
 
 import 'core_bridge.dart';
@@ -31,53 +32,6 @@ enum _Section {
   final IconData icon;
 }
 
-/// 第一期示例节点（与效果图一致，另加一台高延迟演示红色着色）。
-/// TODO(core): 改为订阅解析/核心返回的真实节点列表。
-const List<NodeItem> _sampleNodes = [
-  NodeItem(
-    name: '[JP] 日本东京 01',
-    protocol: 'VLESS',
-    address: 'jp1.example.com:443',
-    latencyMs: 68,
-  ),
-  NodeItem(
-    name: '[HK] 香港 02',
-    protocol: 'Trojan',
-    address: 'hk2.example.com:443',
-    latencyMs: 42,
-  ),
-  NodeItem(
-    name: '[SG] 新加坡 01',
-    protocol: 'Hysteria2',
-    address: 'sg1.example.com:8443',
-    latencyMs: 96,
-  ),
-  NodeItem(
-    name: '[US] 美国洛杉矶 03',
-    protocol: 'VMess',
-    address: 'us3.example.com:443',
-    latencyMs: 168,
-  ),
-  NodeItem(
-    name: '[DE] 德国法兰克福 01',
-    protocol: 'Shadowsocks',
-    address: 'de1.example.com:8388',
-    latencyMs: 215,
-  ),
-  NodeItem(
-    name: '[GB] 英国伦敦 01',
-    protocol: 'WireGuard',
-    address: 'gb1.example.com:51820',
-    latencyMs: 452,
-  ),
-  NodeItem(
-    name: '自动选择（最低延迟）',
-    protocol: '策略组',
-    address: '6 个成员',
-    latencyMs: 42,
-  ),
-];
-
 class HomePage extends StatefulWidget {
   const HomePage({
     super.key,
@@ -105,7 +59,7 @@ class _HomePageState extends State<HomePage> {
   int _selectedNodeIndex = 0;
   Duration _connectedFor = Duration.zero;
   Timer? _timer;
-  List<NodeItem> _nodes = List.of(_sampleNodes);
+  List<NodeItem> _nodes = [];
   bool _hasRealNodes = false;
   TrafficStats? _traffic;
   TrafficStats? _prevTraffic;
@@ -214,22 +168,57 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _importSubscription() async {
-    final url = await showDialog<String>(
+    final text = await showDialog<String>(
       context: context,
       builder: (_) => const _ImportSubscriptionDialog(),
     );
-    if (url == null || !mounted) return;
+    if (text == null || !mounted) return;
+    // 智能识别：订阅 URL 拉取替换；节点链接/裸 base64/多行直接添加。
+    final isSubscription =
+        core.classifyImportInput(text) == core.ImportKind.subscriptionUrl;
     setState(() => _busy = true);
     try {
-      final nodes = await _bridge.importSubscription(url);
+      final nodes = await _bridge.importSubscription(text);
       if (!mounted) return;
       setState(() {
-        _nodes = nodes;
+        if (isSubscription) {
+          _nodes = nodes;
+          _selectedNodeIndex = 0;
+          _importedSubscriptions.add(text);
+        } else {
+          if (_nodes.isEmpty) _selectedNodeIndex = 0;
+          _nodes = [..._nodes, ...nodes];
+        }
         _hasRealNodes = true;
-        _selectedNodeIndex = 0;
-        _importedSubscriptions.add(url);
       });
-      _showMessage('订阅导入成功，共 ${nodes.length} 个节点');
+      _showMessage(
+        isSubscription
+            ? '订阅导入成功，共 ${nodes.length} 个节点'
+            : '已添加 ${nodes.length} 个节点',
+      );
+    } catch (e) {
+      if (mounted) _showError(e);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _addNode() async {
+    final text = await showDialog<String>(
+      context: context,
+      builder: (_) => const _AddNodeDialog(),
+    );
+    if (text == null || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final nodes = await _bridge.importSubscription(text);
+      if (!mounted) return;
+      setState(() {
+        _nodes = [..._nodes, ...nodes];
+        _hasRealNodes = true;
+        if (_nodes.length == nodes.length) _selectedNodeIndex = 0;
+      });
+      _showMessage('已添加 ${nodes.length} 个节点');
     } catch (e) {
       if (mounted) _showError(e);
     } finally {
@@ -351,7 +340,7 @@ class _HomePageState extends State<HomePage> {
           Padding(
             padding: const EdgeInsets.all(16),
             child: Text(
-              '核心 sing-box（GPL-3.0）\ncnm13 v0.2.0\n主题：默认亮色，可切换',
+              '核心 sing-box（GPL-3.0）\ncnm13 v0.2.2\n主题：默认亮色，可切换',
               style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
             ),
           ),
@@ -384,16 +373,14 @@ class _HomePageState extends State<HomePage> {
       _Section.home => _buildHome(context),
       _Section.perks => const _PlaceholderPage(
         title: '薅羊毛',
-        message:
-            '入口占位：后续接入免费节点/优惠信息聚合。\n'
-            '第一期不抓取、不展示任何真实优惠数据。',
+        message: '暂无数据。\n优惠信息见 weiruan.org 薅羊毛专栏。',
       ),
       _ => _PlaceholderPage(
         title: _section.label,
         message:
-            '第一期 UI 骨架占位页。\n'
-            '节点、订阅与模式切换请先在「主页」体验示例流程，'
-            '真实功能待核心 API 定型后接入。',
+            '该页面尚未接入。\n'
+            '该页面尚未接入。'
+            '节点导入与连接请在「主页」操作。',
       ),
     };
   }
@@ -446,7 +433,7 @@ class _HomePageState extends State<HomePage> {
                 Text(
                   _hasRealNodes
                       ? '节点来自订阅解析；连接走 sing-box 核心，流量为核心实时统计。'
-                      : '当前为示例节点（不可连接），点「导入订阅」获取真实节点。',
+                      : 'cnm13 不内置节点、不卖节点，请自备订阅或节点链接导入。',
                   style: TextStyle(
                     fontSize: 12,
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -494,6 +481,8 @@ class _HomePageState extends State<HomePage> {
                     _connected
                         ? '${_selectedNode.protocol} · 连接时长 $_durationText'
                               ' · 本地代理 127.0.0.1:2080'
+                        : _nodes.isEmpty
+                        ? '先导入订阅或添加节点'
                         : '选择节点后点「连接」',
                     style: TextStyle(
                       fontSize: 12,
@@ -505,7 +494,9 @@ class _HomePageState extends State<HomePage> {
             ),
             const SizedBox(width: 12),
             FilledButton(
-              onPressed: _busy ? null : _toggleConnection,
+              onPressed: (_busy || (!_connected && _nodes.isEmpty))
+                  ? null
+                  : _toggleConnection,
               style: _connected
                   ? null
                   : FilledButton.styleFrom(
@@ -632,34 +623,78 @@ class _HomePageState extends State<HomePage> {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         Text(
-          _hasRealNodes ? '节点 · 订阅共 ${_nodes.length} 个' : '节点 · 示例（导入订阅后替换）',
+          _nodes.isEmpty ? '节点 · 暂无' : '节点 · 共 ${_nodes.length} 个',
           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
         ),
         OutlinedButton(
-          onPressed: () async {
-            _showMessage('正在测全部节点延迟…');
-            final updated = await _bridge.testAllLatency(_nodes);
-            if (mounted) {
-              setState(() => _nodes = updated);
-              _showMessage('延迟测试完成');
-            }
-          },
+          onPressed: _nodes.isEmpty
+              ? null
+              : () async {
+                  _showMessage('正在测全部节点延迟…');
+                  final updated = await _bridge.testAllLatency(_nodes);
+                  if (mounted) {
+                    setState(() => _nodes = updated);
+                    _showMessage('延迟测试完成');
+                  }
+                },
           child: const Text('测全部延迟'),
         ),
         OutlinedButton(
           onPressed: _importSubscription,
           child: const Text('导入订阅'),
         ),
-        FilledButton(
-          onPressed: _importSubscription,
-          child: const Text('+ 添加节点'),
-        ),
+        FilledButton(onPressed: _addNode, child: const Text('+ 添加节点')),
       ],
     );
   }
 
   Widget _buildNodeList(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    if (_nodes.isEmpty) {
+      return Card(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
+          child: Column(
+            children: [
+              Icon(
+                Icons.dns_outlined,
+                size: 44,
+                color: scheme.onSurfaceVariant,
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                '还没有节点',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'cnm13 不内置节点、不卖节点。\n请导入你自己的订阅，或粘贴节点分享链接添加。',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: scheme.onSurfaceVariant, height: 1.5),
+              ),
+              const SizedBox(height: 18),
+              Wrap(
+                spacing: 12,
+                runSpacing: 10,
+                alignment: WrapAlignment.center,
+                children: [
+                  FilledButton.icon(
+                    onPressed: _busy ? null : _importSubscription,
+                    icon: const Icon(Icons.rss_feed),
+                    label: const Text('导入订阅'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : _addNode,
+                    icon: const Icon(Icons.add_link),
+                    label: const Text('添加节点链接'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     return Card(
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -794,7 +829,7 @@ class _HomePageState extends State<HomePage> {
       child: ListTile(
         leading: const Icon(Icons.redeem_outlined, color: AppColors.brandRed),
         title: const Text('薅羊毛'),
-        subtitle: const Text('免费节点 / 优惠信息入口（占位，未接入数据）'),
+        subtitle: const Text('优惠信息见 weiruan.org 薅羊毛专栏'),
         trailing: const Icon(Icons.chevron_right),
         onTap: () => setState(() => _section = _Section.perks),
       ),
@@ -802,7 +837,8 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
-/// 导入订阅弹窗：只校验并返回链接，不联网。
+/// 导入订阅弹窗：智能识别订阅 URL / 节点链接 / 裸 base64 / 多行链接，
+/// 只校验并返回文本，不联网；识别不了才报错并说明支持格式。
 class _ImportSubscriptionDialog extends StatefulWidget {
   const _ImportSubscriptionDialog();
 
@@ -822,17 +858,12 @@ class _ImportSubscriptionDialogState extends State<_ImportSubscriptionDialog> {
   }
 
   void _submit() {
-    final url = _controller.text.trim();
-    final uri = Uri.tryParse(url);
-    final valid =
-        uri != null &&
-        (uri.scheme == 'http' || uri.scheme == 'https') &&
-        uri.host.isNotEmpty;
-    if (!valid) {
-      setState(() => _error = '请输入有效的 http/https 订阅链接');
+    final text = _controller.text.trim();
+    if (core.classifyImportInput(text) == core.ImportKind.unknown) {
+      setState(() => _error = '识别不了这个内容。${core.supportedImportFormats}');
       return;
     }
-    Navigator.of(context).pop(url);
+    Navigator.of(context).pop(text);
   }
 
   @override
@@ -842,14 +873,19 @@ class _ImportSubscriptionDialogState extends State<_ImportSubscriptionDialog> {
       content: TextField(
         controller: _controller,
         autofocus: true,
-        keyboardType: TextInputType.url,
+        maxLines: 4,
         decoration: InputDecoration(
-          labelText: '订阅链接',
-          hintText: 'https://example.com/subscribe?token=…',
+          labelText: '订阅链接 / 节点链接',
+          hintText:
+              'https://… 订阅，或 vmess:// vless:// trojan:// ss:// '
+              'hysteria2:// tuic:// socks:// 节点链接，可多行批量粘贴，'
+              '裸 base64 的 vmess 内容也行',
+          helperText: core.supportedImportFormats,
+          helperMaxLines: 3,
           errorText: _error,
+          errorMaxLines: 3,
           border: const OutlineInputBorder(),
         ),
-        onSubmitted: (_) => _submit(),
       ),
       actions: [
         TextButton(
@@ -857,6 +893,62 @@ class _ImportSubscriptionDialogState extends State<_ImportSubscriptionDialog> {
           child: const Text('取消'),
         ),
         FilledButton(onPressed: _submit, child: const Text('导入')),
+      ],
+    );
+  }
+}
+
+class _AddNodeDialog extends StatefulWidget {
+  const _AddNodeDialog();
+  @override
+  State<_AddNodeDialog> createState() => _AddNodeDialogState();
+}
+
+class _AddNodeDialogState extends State<_AddNodeDialog> {
+  final _controller = TextEditingController();
+  String? _error;
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final text = _controller.text.trim();
+    if (core.classifyImportInput(text) == core.ImportKind.unknown) {
+      setState(() => _error = '识别不了这个内容。${core.supportedImportFormats}');
+      return;
+    }
+    Navigator.of(context).pop(text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('添加节点'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        maxLines: 4,
+        decoration: InputDecoration(
+          labelText: '节点分享链接',
+          hintText:
+              'vmess://… / vless://… / trojan://… / ss://… / '
+              'hysteria2://… / tuic://… / socks://…，'
+              '裸 base64 的 vmess 内容也行，可多行批量粘贴',
+          helperText: core.supportedImportFormats,
+          helperMaxLines: 3,
+          errorText: _error,
+          errorMaxLines: 3,
+          border: const OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('添加')),
       ],
     );
   }

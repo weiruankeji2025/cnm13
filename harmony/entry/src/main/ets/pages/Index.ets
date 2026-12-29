@@ -42,27 +42,6 @@ const DARK: Palette = {
   border: '#2A2E35',
 };
 
-/** 示例节点（仅骨架演示，非真实节点、无内置订阅）。 */
-function sampleNodes(): NodeConfig[] {
-  const nodes: NodeConfig[] = [
-    {
-      id: 'sample-0001', name: '示例节点 · 香港 01',
-      protocol: ProtocolType.VLESS, server: 'example.com', port: 443,
-      latencyMs: 86,
-    },
-    {
-      id: 'sample-0002', name: '示例节点 · 日本 01',
-      protocol: ProtocolType.Hysteria2, server: 'example.com', port: 443,
-      latencyMs: 212,
-    },
-    {
-      id: 'sample-0003', name: '示例节点 · 美国 01',
-      protocol: ProtocolType.Shadowsocks, server: 'example.com', port: 8388,
-      latencyMs: -1,
-    },
-  ];
-  return nodes;
-}
 
 @Entry
 @Component
@@ -74,10 +53,10 @@ struct Index {
 
   @State connectionState: ConnectionState = ConnectionState.Disconnected;
   @State proxyMode: ProxyMode = ProxyMode.BypassCN;
-  @State nodes: NodeConfig[] = sampleNodes();
-  @State selectedNodeId: string = 'sample-0001';
+  @State nodes: NodeConfig[] = [];
+  @State selectedNodeId: string = '';
 
-  // 流量占位（接核心后由统计接口刷新）。
+  // 未连接时流量为 0，接核心后由统计接口刷新。
   @State upSpeedText: string = '0 B/s';
   @State downSpeedText: string = '0 B/s';
 
