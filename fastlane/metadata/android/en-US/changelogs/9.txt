@@ -1,0 +1,1 @@
+v0.5.0 UI redesign: light card-grid theme by default, red-on-black dark theme; light/dark/system switchable. All v0.4.0 features kept.

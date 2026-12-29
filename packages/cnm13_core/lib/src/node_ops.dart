@@ -121,3 +121,85 @@ String formatBytes(num bytes) {
   }
   return '${v.toStringAsFixed(v >= 100 ? 0 : 1)} ${units[i]}';
 }
+
+/// 节点卡片国家代码徽章（v0.5.0 E 卡片网格风）：从节点名识别地区，
+/// 识别不了回退协议缩写。纯展示用，不影响连接；订阅名五花八门，
+/// 认不准时宁可显示协议也不乱猜国家。
+String nodeBadge(String name, String protocol) {
+  final n = name.toLowerCase();
+  const table = <String, List<String>>{
+    'JP': ['日本', '东京', '大阪', 'japan', 'tokyo', 'osaka', '🇯🇵'],
+    'HK': ['香港', 'hong kong', 'hongkong', '🇭🇰'],
+    'SG': ['新加坡', '狮城', 'singapore', '🇸🇬'],
+    'US': [
+      '美国',
+      '洛杉矶',
+      '纽约',
+      '硅谷',
+      '西雅图',
+      '达拉斯',
+      '芝加哥',
+      'united states',
+      'los angeles',
+      'new york',
+      'seattle',
+      '🇺🇸'
+    ],
+    'TW': ['台湾', '台北', 'taiwan', 'taipei', '🇹🇼'],
+    'KR': ['韩国', '首尔', 'korea', 'seoul', '🇰🇷'],
+    'DE': ['德国', '法兰克福', 'germany', 'frankfurt', '🇩🇪'],
+    'GB': ['英国', '伦敦', 'united kingdom', 'london', '🇬🇧'],
+    'FR': ['法国', '巴黎', 'france', 'paris', '🇫🇷'],
+    'NL': ['荷兰', '阿姆斯特丹', 'netherlands', 'amsterdam', '🇳🇱'],
+    'CA': ['加拿大', '多伦多', '温哥华', 'canada', 'toronto', 'vancouver', '🇨🇦'],
+    'AU': ['澳大利亚', '澳洲', '悉尼', 'australia', 'sydney', '🇦🇺'],
+    'IN': ['印度', '孟买', 'india', 'mumbai', '🇮🇳'],
+    'RU': ['俄罗斯', '莫斯科', 'russia', 'moscow', '🇷🇺'],
+    'CN': ['中国', '大陆', 'china', '🇨🇳'],
+    'TR': ['土耳其', '伊斯坦布尔', 'turkey', 'istanbul', '🇹🇷'],
+    'BR': ['巴西', '圣保罗', 'brazil', '🇧🇷'],
+    'CH': ['瑞士', '苏黎世', 'switzerland', 'zurich', '🇨🇭'],
+    'SE': ['瑞典', '斯德哥尔摩', 'sweden', 'stockholm', '🇸🇪'],
+    'PL': ['波兰', '华沙', 'poland', 'warsaw', '🇵🇱'],
+    'IT': ['意大利', '米兰', 'italy', 'milan', '🇮🇹'],
+    'ES': ['西班牙', '马德里', 'spain', 'madrid', '🇪🇸'],
+    'VN': ['越南', '胡志明', 'vietnam', '🇻🇳'],
+    'TH': ['泰国', '曼谷', 'thailand', 'bangkok', '🇹🇭'],
+    'MY': ['马来西亚', '吉隆坡', 'malaysia', '🇲🇾'],
+    'PH': ['菲律宾', '马尼拉', 'philippines', 'manila', '🇵🇭'],
+    'ID': ['印度尼西亚', '印尼', '雅加达', 'indonesia', 'jakarta', '🇮🇩'],
+    'AE': ['阿联酋', '迪拜', 'dubai', '🇦🇪'],
+    'ZA': ['南非', 'south africa', '🇿🇦'],
+    'AR': ['阿根廷', 'argentina', '🇦🇷'],
+    'MX': ['墨西哥', 'mexico', '🇲🇽'],
+    'NZ': ['新西兰', 'new zealand', '🇳🇿'],
+    'FI': ['芬兰', '赫尔辛基', 'finland', 'helsinki', '🇫🇮'],
+    'NO': ['挪威', 'norway', '🇳🇴'],
+    'DK': ['丹麦', 'denmark', '🇩🇰'],
+    'IE': ['爱尔兰', 'ireland', '🇮🇪'],
+    'AT': ['奥地利', '维也纳', 'austria', 'vienna', '🇦🇹'],
+    'BE': ['比利时', 'belgium', '🇧🇪'],
+    'CZ': ['捷克', '布拉格', 'czech', 'prague', '🇨🇿'],
+    'HU': ['匈牙利', 'hungary', '🇭🇺'],
+    'RO': ['罗马尼亚', 'romania', '🇷🇴'],
+    'UA': ['乌克兰', 'ukraine', '🇺🇦'],
+    'IL': ['以色列', 'israel', '🇮🇱'],
+    'EG': ['埃及', 'egypt', '🇪🇬'],
+    'NG': ['尼日利亚', 'nigeria', '🇳🇬'],
+    'CL': ['智利', 'chile', '🇨🇱'],
+    'CO': ['哥伦比亚', 'colombia', '🇨🇴'],
+    'PE': ['秘鲁', 'peru', '🇵🇪'],
+  };
+  for (final entry in table.entries) {
+    for (final key in entry.value) {
+      if (n.contains(key)) return entry.key;
+    }
+  }
+  // 名字里带独立两位大写代码（如「JP-01」「[HK]」）也认。
+  final m = RegExp(r'(?:^|[\[\(\s\-_|])([A-Z]{2})(?:[\]\)\s\-_|0-9]|$)')
+      .firstMatch(name);
+  if (m != null && table.containsKey(m.group(1))) return m.group(1)!;
+  final p = protocol.trim();
+  if (p.isEmpty) return '··';
+  return p.length <= 4 ? p.toUpperCase() : p.substring(0, 4).toUpperCase();
+}

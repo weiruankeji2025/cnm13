@@ -1,0 +1,1 @@
+v0.4.0: node renaming (survives subscription refresh), broad v2rayN-parity additions (search/sort/dedupe/batch/favorites/QR/subscription auto-update/real latency & speed test/PAC/DNS/logs/diagnostics/backup), AnyTLS and HTTPUpgrade support. Pre-stable.

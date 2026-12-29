@@ -192,7 +192,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _checkUpdate({bool silent = false}) async {
-    final result = await _bridge.checkUpdate('0.4.0');
+    final result = await _bridge.checkUpdate('0.5.0');
     if (!mounted) return;
     if (result == null) {
       if (!silent) _showMessage('已是最新版（或检查更新失败，网络不通时稍后再试）');
@@ -601,62 +601,41 @@ class _HomePageState extends State<HomePage> {
     final width = MediaQuery.sizeOf(context).width;
     final isWide = width >= 900;
     return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 16,
-        title: Row(
-          children: [
-            Image.asset('assets/logo.png', width: 34, height: 34),
-            const SizedBox(width: 10),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text(
-                  'cnm13',
-                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
-                ),
-                Text(
-                  '威软科技 · 多核心代理客户端',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+      // 宽屏按 E/H 效果图：左侧图标导航栏自带 logo，不再要顶部 AppBar；
+      // 窄屏保留紧凑顶栏 + 底部导航（安卓自适应）。
+      appBar: isWide
+          ? null
+          : AppBar(
+              titleSpacing: 16,
+              title: Row(
+                children: [
+                  Image.asset('assets/logo.png', width: 32, height: 32),
+                  const SizedBox(width: 10),
+                  const Text(
+                    'cnm13',
+                    style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
                   ),
+                ],
+              ),
+              actions: [
+                PopupMenuButton<ThemeMode>(
+                  tooltip: '主题',
+                  icon: const Icon(Icons.brightness_6_outlined),
+                  initialValue: widget.themeMode,
+                  onSelected: widget.onThemeModeChanged,
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: ThemeMode.light, child: Text('亮色')),
+                    PopupMenuItem(value: ThemeMode.dark, child: Text('深色')),
+                    PopupMenuItem(value: ThemeMode.system, child: Text('跟随系统')),
+                  ],
                 ),
               ],
             ),
-          ],
-        ),
-        actions: [
-          if (isWide) ...[
-            const Text('主题'),
-            const SizedBox(width: 8),
-            _themeSegmented(),
-            const SizedBox(width: 16),
-          ],
-        ],
-      ),
       body: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (isWide) _buildSidebar(context),
-          Expanded(
-            child: Column(
-              children: [
-                if (!isWide)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                    child: Row(
-                      children: [
-                        const Text('主题'),
-                        const SizedBox(width: 10),
-                        Expanded(child: _themeSegmented()),
-                      ],
-                    ),
-                  ),
-                Expanded(child: _buildSection(context)),
-              ],
-            ),
-          ),
+          Expanded(child: _buildSection(context)),
         ],
       ),
       bottomNavigationBar: isWide ? null : _buildBottomNav(),
@@ -667,7 +646,9 @@ class _HomePageState extends State<HomePage> {
     return SegmentedButton<ThemeMode>(
       showSelectedIcon: false,
       style: SegmentedButton.styleFrom(
-        selectedBackgroundColor: AppColors.brandRed,
+        selectedBackgroundColor: Theme.of(context).brightness == Brightness.dark
+            ? AppColors.brandRed
+            : AppColors.connectedGreen,
         selectedForegroundColor: Colors.white,
       ),
       segments: const [
@@ -681,42 +662,87 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  /// 左侧图标导航栏（E/H 效果图）：logo + 图标/文字竖排，
+  /// 亮色选中浅绿底墨绿字，深色选中品牌红底白字。
   Widget _buildSidebar(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    // 用 Material 而非带色 Container，避免 ListTile 水波纹被 ColoredBox 盖住。
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return SizedBox(
-      width: 204,
+      width: 104,
       child: Material(
-        color: scheme.surface,
+        color: dark ? Colors.black : Colors.white,
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const SizedBox(height: 12),
-            for (final section in _Section.values)
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 2,
-                ),
-                child: ListTile(
-                  dense: true,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  selected: _section == section,
-                  selectedTileColor: scheme.primary.withValues(alpha: 0.10),
-                  selectedColor: scheme.primary,
-                  leading: Icon(section.icon, size: 20),
-                  title: Text(section.label),
-                  onTap: () => setState(() => _section = section),
-                ),
+            const SizedBox(height: 22),
+            Image.asset('assets/logo.png', width: 46, height: 46),
+            const SizedBox(height: 6),
+            Text(
+              'cnm13',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                color: scheme.onSurface,
               ),
-            const Spacer(),
+            ),
+            const SizedBox(height: 18),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                children: [
+                  for (final section in _Section.values)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Material(
+                        color: _section == section
+                            ? (dark ? AppColors.brandRed : AppColors.mint)
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(14),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: () => setState(() => _section = section),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 9),
+                            child: Column(
+                              children: [
+                                Icon(
+                                  section.icon,
+                                  size: 22,
+                                  color: _section == section
+                                      ? (dark
+                                          ? Colors.white
+                                          : AppColors.connectedGreen)
+                                      : scheme.onSurfaceVariant,
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  section.label,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: _section == section
+                                        ? FontWeight.w700
+                                        : FontWeight.w400,
+                                    color: _section == section
+                                        ? (dark
+                                            ? Colors.white
+                                            : AppColors.connectedGreen)
+                                        : scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
             Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.fromLTRB(8, 8, 8, 16),
               child: Text(
-                '核心 sing-box（GPL-3.0）\ncnm13 v0.4.0\n主题：默认亮色，可切换',
-                style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+                'sing-box\nv1.14.12\ncnm13 v0.5.0',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant),
               ),
             ),
           ],
@@ -774,8 +800,8 @@ class _HomePageState extends State<HomePage> {
                 Text(
                   title,
                   style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w700,
+                    fontSize: 26,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
                 const SizedBox(height: 14),
@@ -789,62 +815,145 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _buildHome(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1080),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    final cards = [
-                      Expanded(child: _buildConnectionCard(context)),
-                      const SizedBox(width: 14, height: 14),
-                      Expanded(child: _buildTrafficCard(context)),
-                    ];
-                    return constraints.maxWidth >= 760
-                        ? Row(
+    final scheme = Theme.of(context).colorScheme;
+    final wide = MediaQuery.sizeOf(context).width >= 900;
+    // CustomScrollView + SliverGrid.builder：节点再多也只构建可见卡片，
+    // 流量/时长仍走 _live 局部刷新，不牵连整页（性能不回退）。
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+          sliver: SliverToBoxAdapter(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1180),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
-                            children: cards,
-                          )
-                        : Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              _buildConnectionCard(context),
-                              const SizedBox(height: 14),
-                              _buildTrafficCard(context),
+                              const Text(
+                                '主页',
+                                style: TextStyle(
+                                  fontSize: 28,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                _nodes.isEmpty
+                                    ? '不内置节点、不卖节点，请自备订阅导入'
+                                    : '${_state.subscriptions.length} 个订阅 · '
+                                        '${_nodes.length} 个节点',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
                             ],
+                          ),
+                        ),
+                        if (wide) ...[
+                          _themeSegmented(),
+                          const SizedBox(width: 12),
+                        ],
+                        FilledButton.icon(
+                          onPressed: _addNode,
+                          icon: const Icon(Icons.add, size: 18),
+                          label: const Text('添加节点'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        if (constraints.maxWidth >= 860) {
+                          return IntrinsicHeight(
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Expanded(
+                                    flex: 5,
+                                    child: _buildConnectionCard(context)),
+                                const SizedBox(width: 14),
+                                Expanded(
+                                    flex: 3,
+                                    child: _buildTrafficCard(context, true)),
+                                const SizedBox(width: 14),
+                                Expanded(
+                                    flex: 3,
+                                    child: _buildTrafficCard(context, false)),
+                              ],
+                            ),
                           );
-                  },
+                        }
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _buildConnectionCard(context),
+                            const SizedBox(height: 14),
+                            IntrinsicHeight(
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Expanded(
+                                      child: _buildTrafficCard(context, true)),
+                                  const SizedBox(width: 14),
+                                  Expanded(
+                                      child: _buildTrafficCard(context, false)),
+                                ],
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    _buildModeRow(context),
+                    const SizedBox(height: 20),
+                    _buildNodeHeader(context),
+                    const SizedBox(height: 12),
+                  ],
                 ),
-                const SizedBox(height: 16),
-                _buildModeRow(context),
-                const SizedBox(height: 20),
-                _buildNodeHeader(context),
-                const SizedBox(height: 10),
-                _buildNodeList(context),
-                if (_state.subscriptionUrls.isNotEmpty) ...[
-                  const SizedBox(height: 16),
-                  _buildImportedSubscriptions(context),
-                ],
-                const SizedBox(height: 16),
-                _buildAdvancedEntries(context),
-                const SizedBox(height: 16),
-                _buildPerksEntry(context),
-                const SizedBox(height: 8),
-                Text(
-                  _hasRealNodes
-                      ? '节点来自订阅解析；连接走 sing-box 核心，流量为核心实时统计。'
-                      : 'cnm13 不内置节点、不卖节点，请自备订阅或节点链接导入。',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
+              ),
+            ),
+          ),
+        ),
+        _nodeGridSliver(context),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+          sliver: SliverToBoxAdapter(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1180),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_state.subscriptionUrls.isNotEmpty) ...[
+                      _buildImportedSubscriptions(context),
+                      const SizedBox(height: 16),
+                    ],
+                    _buildAdvancedEntries(context),
+                    const SizedBox(height: 16),
+                    _buildPerksEntry(context),
+                    const SizedBox(height: 8),
+                    Text(
+                      _hasRealNodes
+                          ? '节点来自订阅解析；连接走 sing-box 核心，流量为核心实时统计。'
+                          : 'cnm13 不内置节点、不卖节点，请自备订阅或节点链接导入。',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         ),
@@ -862,37 +971,58 @@ class _HomePageState extends State<HomePage> {
 
   Widget _connectionCard(BuildContext context, _LiveStats live) {
     final scheme = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(18),
         child: Row(
           children: [
-            Container(
-              width: 14,
-              height: 14,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: _connected
-                    ? AppColors.connectedGreen
-                    : scheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 9,
+                        height: 9,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: _connected
+                              ? AppColors.connectedGreen
+                              : scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(width: 7),
+                      Text(
+                        _connected ? '当前连接' : '未连接',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: _connected
+                              ? AppColors.connectedGreen
+                              : scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
                   Text(
-                    _connected ? '已连接 · ${_connectionLabel()}' : '未连接',
-                    style: const TextStyle(
-                      fontSize: 19,
-                      fontWeight: FontWeight.w700,
+                    _connected
+                        ? _connectionLabel()
+                        : (_nodes.isEmpty ? '还没有节点' : _selectedNode.name),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: dark ? 26 : 23,
+                      fontWeight: FontWeight.w800,
                     ),
                   ),
                   const SizedBox(height: 4),
                   Text(
                     _connected
-                        ? '${_selectedNode.protocol} · 连接时长 ${_durationText(live.duration)}'
+                        ? '${_selectedNode.protocol} · 已连接 ${_durationText(live.duration)}'
                             ' · 本地代理 127.0.0.1:${_state.settings.mixedPort}'
                             '${_bridge.connectionStatus == null ? '' : '\n${_bridge.connectionStatus}'}'
                         : _nodes.isEmpty
@@ -907,17 +1037,39 @@ class _HomePageState extends State<HomePage> {
               ),
             ),
             const SizedBox(width: 12),
-            FilledButton(
-              onPressed: (_busy || (!_connected && _nodes.isEmpty))
-                  ? null
-                  : _toggleConnection,
-              style: _connected
-                  ? null
-                  : FilledButton.styleFrom(
-                      backgroundColor: AppColors.connectedGreen,
-                    ),
-              child: Text(_busy ? '处理中…' : (_connected ? '断开' : '连接')),
-            ),
+            if (_connected)
+              dark
+                  ? FilledButton(
+                      onPressed: _busy ? null : _toggleConnection,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppColors.brandRed,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 22, vertical: 14),
+                      ),
+                      child: Text(_busy ? '处理中…' : '断开'),
+                    )
+                  : OutlinedButton(
+                      onPressed: _busy ? null : _toggleConnection,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.brandRed,
+                        side: const BorderSide(color: AppColors.brandRed),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 22, vertical: 14),
+                      ),
+                      child: Text(_busy ? '处理中…' : '断开'),
+                    )
+            else
+              FilledButton(
+                onPressed: (_busy || _nodes.isEmpty) ? null : _toggleConnection,
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.connectedGreen,
+                  foregroundColor: Colors.white,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+                ),
+                child: Text(_busy ? '处理中…' : '连接'),
+              ),
           ],
         ),
       ),
@@ -933,75 +1085,81 @@ class _HomePageState extends State<HomePage> {
     return '${(b / 1024 / 1024 / 1024).toStringAsFixed(2)} GB';
   }
 
-  Widget _buildTrafficCard(BuildContext context) {
+  /// 下载/上传各一张状态卡（E/H 效果图三卡布局）；只监听 _live 局部刷新。
+  Widget _buildTrafficCard(BuildContext context, bool download) {
     return ValueListenableBuilder<_LiveStats>(
       valueListenable: _live,
-      builder: (context, live, _) => _trafficCard(context, live),
-    );
-  }
-
-  Widget _trafficCard(BuildContext context, _LiveStats live) {
-    final scheme = Theme.of(context).colorScheme;
-    Widget stat(String arrow, String rate, String total) {
-      return Expanded(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '$arrow $rate',
-              style: const TextStyle(
-                fontSize: 19,
-                fontWeight: FontWeight.w700,
-                color: AppColors.connectedGreen,
-              ),
+      builder: (context, live, _) {
+        final scheme = Theme.of(context).colorScheme;
+        final rate = download ? live.downRate : live.upRate;
+        final total =
+            download ? live.traffic?.downTotal : live.traffic?.upTotal;
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  download ? '下载速度' : '上传速度',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  _connected
+                      ? '${download ? '↓' : '↑'} ${_fmtBytes(rate)}/s'
+                      : '${download ? '↓' : '↑'} —',
+                  style: const TextStyle(
+                    fontSize: 23,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  _connected
+                      ? '累计 ${_fmtBytes((total ?? 0).toDouble())}'
+                      : '未连接',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 4),
-            Text(
-              total,
-              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-            ),
-          ],
-        ),
-      );
-    }
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Row(
-          children: [
-            stat(
-              '↓',
-              _connected ? '${_fmtBytes(live.downRate)}/s' : '—',
-              _connected
-                  ? '下载 · 累计 ${_fmtBytes((live.traffic?.downTotal ?? 0).toDouble())}'
-                  : '下载',
-            ),
-            stat(
-              '↑',
-              _connected ? '${_fmtBytes(live.upRate)}/s' : '—',
-              _connected
-                  ? '上传 · 累计 ${_fmtBytes((live.traffic?.upTotal ?? 0).toDouble())}'
-                  : '上传',
-            ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 
   Widget _buildModeRow(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final proxyLabel = switch (_state.settings.systemProxyMode) {
+      core.SystemProxyMode.auto => '自动接管',
+      core.SystemProxyMode.pac => 'PAC',
+      core.SystemProxyMode.off => '不接管',
+    };
     return Wrap(
-      spacing: 10,
+      spacing: 14,
       runSpacing: 10,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        const Text('代理模式'),
         SegmentedButton<ProxyMode>(
           showSelectedIcon: false,
           style: SegmentedButton.styleFrom(
-            selectedBackgroundColor: AppColors.connectedGreen,
-            selectedForegroundColor: Colors.white,
+            // E：选中白底墨绿字；H：选中白底黑字（效果图模式胶囊）。
+            selectedBackgroundColor: dark ? Colors.white : Colors.white,
+            selectedForegroundColor:
+                dark ? Colors.black : AppColors.connectedGreen,
+            backgroundColor:
+                dark ? const Color(0xFF1A1A1A) : const Color(0xFFE9EFEC),
+            side: BorderSide(color: scheme.outline),
+            textStyle: const TextStyle(fontWeight: FontWeight.w700),
           ),
           segments: [
             for (final mode in ProxyMode.values)
@@ -1020,22 +1178,29 @@ class _HomePageState extends State<HomePage> {
             }
           },
         ),
-        const SizedBox(width: 12),
-        const Text('TUN 模式'),
-        Switch(
-          value: _tunEnabled,
-          activeThumbColor: Colors.white,
-          activeTrackColor: AppColors.connectedGreen,
-          onChanged: (value) async {
-            try {
-              await _bridge.setTunEnabled(value);
-              if (mounted) setState(() => _tunEnabled = value);
-              _state.tunEnabled = value;
-              _persist();
-            } catch (e) {
-              if (mounted) _showError(e);
-            }
-          },
+        Text(
+          '系统代理 $proxyLabel',
+          style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+        ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('TUN', style: TextStyle(fontWeight: FontWeight.w700)),
+            const SizedBox(width: 6),
+            Switch(
+              value: _tunEnabled,
+              onChanged: (value) async {
+                try {
+                  await _bridge.setTunEnabled(value);
+                  if (mounted) setState(() => _tunEnabled = value);
+                  _state.tunEnabled = value;
+                  _persist();
+                } catch (e) {
+                  if (mounted) _showError(e);
+                }
+              },
+            ),
+          ],
         ),
       ],
     );
@@ -1273,90 +1438,144 @@ class _HomePageState extends State<HomePage> {
     await _applyChange('已批量删除 $count 个节点${note ?? ''}');
   }
 
-  Widget _buildNodeList(BuildContext context) {
+  /// 节点卡片网格（E 风）：SliverGrid.builder 懒加载，
+  /// 节点再多也只构建可见卡片；空状态/无匹配走整行卡片。
+  Widget _nodeGridSliver(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     if (_nodes.isEmpty) {
-      return Card(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
-          child: Column(
-            children: [
-              Icon(
-                Icons.dns_outlined,
-                size: 44,
-                color: scheme.onSurfaceVariant,
-              ),
-              const SizedBox(height: 14),
-              const Text(
-                '还没有节点',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'cnm13 不内置节点、不卖节点。\n请导入你自己的订阅，或粘贴节点分享链接添加。',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: scheme.onSurfaceVariant, height: 1.5),
-              ),
-              const SizedBox(height: 18),
-              Wrap(
-                spacing: 12,
-                runSpacing: 10,
-                alignment: WrapAlignment.center,
-                children: [
-                  FilledButton.icon(
-                    onPressed: _busy ? null : _importSubscription,
-                    icon: const Icon(Icons.rss_feed),
-                    label: const Text('导入订阅'),
+      return SliverPadding(
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        sliver: SliverToBoxAdapter(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1180),
+              child: Card(
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
+                  child: Column(
+                    children: [
+                      Icon(
+                        Icons.dns_outlined,
+                        size: 44,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(height: 14),
+                      const Text(
+                        '还没有节点',
+                        style: TextStyle(
+                            fontSize: 18, fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'cnm13 不内置节点、不卖节点。\n请导入你自己的订阅，或粘贴节点分享链接添加。',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            color: scheme.onSurfaceVariant, height: 1.5),
+                      ),
+                      const SizedBox(height: 18),
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 10,
+                        alignment: WrapAlignment.center,
+                        children: [
+                          FilledButton.icon(
+                            onPressed: _busy ? null : _importSubscription,
+                            icon: const Icon(Icons.rss_feed),
+                            label: const Text('导入订阅'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: _busy ? null : _addNode,
+                            icon: const Icon(Icons.add_link),
+                            label: const Text('添加节点链接'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: _busy ? null : _importFromClipboard,
+                            icon: const Icon(Icons.content_paste),
+                            label: const Text('剪贴板导入'),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
-                  OutlinedButton.icon(
-                    onPressed: _busy ? null : _addNode,
-                    icon: const Icon(Icons.add_link),
-                    label: const Text('添加节点链接'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: _busy ? null : _importFromClipboard,
-                    icon: const Icon(Icons.content_paste),
-                    label: const Text('剪贴板导入'),
-                  ),
-                ],
+                ),
               ),
-            ],
+            ),
           ),
         ),
       );
     }
     final visible = _visibleNodes;
     if (visible.isEmpty) {
-      return const Card(
-        child: Padding(
-          padding: EdgeInsets.all(24),
-          child: Text('没有匹配的节点，换个搜索词试试。'),
+      return const SliverPadding(
+        padding: EdgeInsets.symmetric(horizontal: 20),
+        sliver: SliverToBoxAdapter(
+          child: Card(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Text('没有匹配的节点，换个搜索词试试。'),
+            ),
+          ),
         ),
       );
     }
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        children: [
-          for (var i = 0; i < visible.length; i++) ...[
-            if (i > 0) const Divider(height: 1),
-            _buildNodeTile(context, visible[i].$1, scheme),
-          ],
-        ],
-      ),
+    return SliverLayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.crossAxisExtent;
+        // 居中限宽 1180，与上下区块对齐；列数随宽度自适应。
+        final contentWidth = width > 1180 ? 1180.0 : width;
+        final sidePadding = width > 1220 ? (width - 1180) / 2 : 20.0;
+        return SliverPadding(
+          padding: EdgeInsets.symmetric(horizontal: sidePadding),
+          sliver: Builder(
+            builder: (context) {
+              final columns = contentWidth >= 980
+                  ? 3
+                  : contentWidth >= 620
+                      ? 2
+                      : 1;
+              return SliverGrid.builder(
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: columns,
+                  mainAxisSpacing: 14,
+                  crossAxisSpacing: 14,
+                  mainAxisExtent: 146,
+                ),
+                itemCount: visible.length,
+                itemBuilder: (context, i) =>
+                    _buildNodeCard(context, visible[i].$1, scheme),
+              );
+            },
+          ),
+        );
+      },
     );
   }
 
-  Widget _buildNodeTile(BuildContext context, int index, ColorScheme scheme) {
+  /// 单张节点卡：国家徽章/收藏/改名/⋮菜单/协议/延迟/使用中，
+  /// 点选设为当前、长按改名（v0.4.0 入口全保留）。
+  Widget _buildNodeCard(BuildContext context, int index, ColorScheme scheme) {
     final node = _nodes[index];
     final selected = index == _selectedNodeIndex;
     final latency = node.latencyMs;
     final coreNode = node.coreNode;
     final checked = coreNode != null && _checkedNodeIds.contains(coreNode.id);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final accent = dark ? AppColors.brandRedBright : AppColors.connectedGreen;
     return Material(
       color: selected
-          ? scheme.primary.withValues(alpha: 0.07)
-          : Colors.transparent,
+          ? (dark
+              ? AppColors.brandRed.withValues(alpha: 0.14)
+              : const Color(0xFFF2FAF6))
+          : scheme.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(
+          color: selected ? accent : scheme.outline,
+          width: selected ? 1.8 : 1,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () => _multiSelect && coreNode != null
             ? setState(() => checked
@@ -1365,104 +1584,161 @@ class _HomePageState extends State<HomePage> {
             : _selectNode(index),
         onLongPress: () => _renameNode(index),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-          child: Row(
+          padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (_multiSelect)
-                Checkbox(
-                  value: checked,
-                  onChanged: coreNode == null
-                      ? null
-                      : (v) => setState(() => v == true
-                          ? _checkedNodeIds.add(coreNode.id)
-                          : _checkedNodeIds.remove(coreNode.id)),
-                ),
-              Expanded(
-                flex: 4,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '${coreNode?.favorite == true ? '★ ' : ''}${node.name}',
-                      style: TextStyle(
-                        fontWeight:
-                            selected ? FontWeight.w700 : FontWeight.w400,
+              Row(
+                children: [
+                  if (_multiSelect)
+                    SizedBox(
+                      width: 32,
+                      height: 32,
+                      child: Checkbox(
+                        value: checked,
+                        onChanged: coreNode == null
+                            ? null
+                            : (v) => setState(() => v == true
+                                ? _checkedNodeIds.add(coreNode.id)
+                                : _checkedNodeIds.remove(coreNode.id)),
                       ),
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${node.protocol} · ${node.address}'
-                      '${coreNode?.group != null ? ' · 订阅' : ''}',
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: selected ? accent : scheme.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(7),
+                    ),
+                    child: Text(
+                      core.nodeBadge(node.name, node.protocol),
                       style: TextStyle(
-                        fontSize: 12,
-                        color: scheme.onSurfaceVariant,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color:
+                            selected ? Colors.white : scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    icon: Icon(
+                      coreNode?.favorite == true
+                          ? Icons.star
+                          : Icons.star_border,
+                      size: 19,
+                      color: coreNode?.favorite == true
+                          ? const Color(0xFFF5A623)
+                          : scheme.onSurfaceVariant,
+                    ),
+                    tooltip: '收藏/取消收藏',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => _nodeAction('favorite', index),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.edit_outlined, size: 18),
+                    tooltip: '改名',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => _renameNode(index),
+                  ),
+                  PopupMenuButton<String>(
+                    tooltip: '节点操作',
+                    padding: EdgeInsets.zero,
+                    onSelected: (action) => _nodeAction(action, index),
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: 'rename', child: Text('改名')),
+                      PopupMenuItem(value: 'select', child: Text('设为当前')),
+                      PopupMenuItem(value: 'latency', child: Text('测延迟')),
+                      PopupMenuItem(
+                          value: 'realLatency', child: Text('真连接延迟（需已连接）')),
+                      PopupMenuItem(value: 'copy', child: Text('复制分享链接')),
+                      PopupMenuItem(value: 'qr', child: Text('二维码分享')),
+                      PopupMenuItem(value: 'edit', child: Text('编辑链接')),
+                      PopupMenuItem(value: 'editFields', child: Text('编辑字段')),
+                      PopupMenuItem(value: 'favorite', child: Text('收藏/取消收藏')),
+                      PopupMenuItem(value: 'delete', child: Text('删除节点')),
+                    ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Text(
+                  node.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 2),
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Text(
+                  '${node.address}${coreNode?.group != null ? ' · 订阅' : ''}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              const Spacer(),
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        node.protocol,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    if (selected && _connected) ...[
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: AppColors.connectedGreen,
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                      const Text(
+                        '使用中',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.connectedGreen,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                    ],
+                    Text(
+                      latency == null ? '—' : '$latency ms',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: latencyColor(context, latency),
                       ),
                     ),
                   ],
                 ),
-              ),
-              if (MediaQuery.sizeOf(context).width >= 640)
-                Chip(
-                  label: Text(node.protocol),
-                  visualDensity: VisualDensity.compact,
-                  side: BorderSide.none,
-                  backgroundColor: AppColors.connectedGreen.withValues(
-                    alpha: 0.12,
-                  ),
-                  labelStyle: const TextStyle(
-                    fontSize: 12,
-                    color: AppColors.connectedGreen,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              const SizedBox(width: 16),
-              SizedBox(
-                width: 76,
-                child: Text(
-                  latency == null ? '—' : '$latency ms',
-                  textAlign: TextAlign.right,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    color: latencyColor(context, latency),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 16),
-              SizedBox(
-                width: 64,
-                child: Text(
-                  selected && _connected ? '● 使用中' : '—',
-                  textAlign: TextAlign.right,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: selected && _connected
-                        ? AppColors.connectedGreen
-                        : scheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-              IconButton(
-                icon: const Icon(Icons.edit_outlined, size: 20),
-                tooltip: '改名',
-                onPressed: () => _renameNode(index),
-              ),
-              PopupMenuButton<String>(
-                tooltip: '节点操作',
-                onSelected: (action) => _nodeAction(action, index),
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'rename', child: Text('改名')),
-                  PopupMenuItem(value: 'select', child: Text('设为当前')),
-                  PopupMenuItem(value: 'latency', child: Text('测延迟')),
-                  PopupMenuItem(
-                      value: 'realLatency', child: Text('真连接延迟（需已连接）')),
-                  PopupMenuItem(value: 'copy', child: Text('复制分享链接')),
-                  PopupMenuItem(value: 'qr', child: Text('二维码分享')),
-                  PopupMenuItem(value: 'edit', child: Text('编辑链接')),
-                  PopupMenuItem(value: 'editFields', child: Text('编辑字段')),
-                  PopupMenuItem(value: 'favorite', child: Text('收藏/取消收藏')),
-                  PopupMenuItem(value: 'delete', child: Text('删除节点')),
-                ],
               ),
             ],
           ),
@@ -1756,20 +2032,48 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _buildNodesPage(BuildContext context) {
-    return _pageShell(context, '节点', [
-      _buildNodeHeader(context),
-      const SizedBox(height: 10),
-      _buildNodeList(context),
-      const SizedBox(height: 10),
-      Text(
-        '点节点设为当前；铅笔图标/长按改名（订阅刷新不覆盖）；⋮ 菜单有测延迟/复制链接/二维码/编辑/删除。'
-        '节点与订阅保存在本地，重启自动恢复。',
-        style: TextStyle(
-          fontSize: 12,
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+          sliver: SliverToBoxAdapter(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1180),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      '节点',
+                      style:
+                          TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+                    ),
+                    const SizedBox(height: 14),
+                    _buildNodeHeader(context),
+                    const SizedBox(height: 12),
+                  ],
+                ),
+              ),
+            ),
+          ),
         ),
-      ),
-    ]);
+        _nodeGridSliver(context),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+          sliver: SliverToBoxAdapter(
+            child: Text(
+              '点卡片设为当前；星标收藏、铅笔/长按改名（订阅刷新不覆盖）；'
+              '⋮ 菜单有测延迟/真连接延迟/复制链接/二维码/编辑/删除。'
+              '节点与订阅保存在本地，重启自动恢复。',
+              style: TextStyle(
+                fontSize: 12,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _buildSubscriptionsPage(BuildContext context) {
@@ -2779,7 +3083,7 @@ class _HomePageState extends State<HomePage> {
               }),
               ListTile(
                 title: const Text('立即检查更新'),
-                subtitle: const Text('当前 v0.4.0'),
+                subtitle: const Text('当前 v0.5.0'),
                 trailing: const Icon(Icons.system_update_outlined),
                 onTap: () => _checkUpdate(),
               ),
@@ -2883,7 +3187,7 @@ class _HomePageState extends State<HomePage> {
               ),
               const SizedBox(height: 8),
               Text(
-                'cnm13 v0.4.0 · 威软科技多核心代理客户端\n'
+                'cnm13 v0.5.0 · 威软科技多核心代理客户端\n'
                 '核心 sing-box（GPL-3.0）\n'
                 '不内置节点、不卖节点，请自备订阅或节点链接。',
                 style: TextStyle(

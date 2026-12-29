@@ -2,10 +2,10 @@
 
 # cnm13
 
-威软科技多核心代理客户端。四端一致（Windows / Android / iOS / 鸿蒙），默认亮色主题，可切换深色/跟随系统。
+威软科技多核心代理客户端。四端一致（Windows / Android / iOS / 鸿蒙），默认亮色主题（E 卡片网格风：图标导航+状态卡+节点卡片网格），深色为 H 品牌红黑风，可切换亮色/深色/跟随系统并记住选择。
 核心使用开源 [sing-box](https://github.com/SagerNet/sing-box)（GPL-3.0，保留署名）。界面与代码为自有实现，不照搬任何现有客户端。
 
-> 状态：v0.4.0（对照 v2rayN 功能集大补齐，含节点改名：手动/订阅节点可改名、重启与订阅刷新都不丢）。节点搜索/排序/去重/多选批量删/收藏/复制分享链接/二维码/编辑链接与字段/手动填写；订阅备注/分组/自动更新/全部更新；单节点延迟/真连接延迟/下载测速；入站端口/局域网/嗅探/UDP、DNS 自定义、系统代理自动/PAC/关闭、Mux/TFO/TLS Fragment、日志页、核心配置查看、一键诊断、备份恢复、开机自启、检查更新、Geo 规则集更新；新增 AnyTLS 与 HTTPUpgrade、SIP008 订阅。核心单测 94/94。Windows 内置 sing-box 子进程、Android libbox+VpnService；功能对照与未做项见 dist/v0.4.0/FEATURE-CHECKLIST.md。
+> 状态：v0.5.0（界面改版：用户选定 E 卡片网格做默认亮色、H 品牌红黑做深色；v0.4.0 对照 v2rayN 补齐的功能全部保留，含节点改名、搜索/排序/去重/批量/收藏/二维码、订阅备注分组自动更新、真延迟、PAC、DNS、日志、诊断、备份恢复、自启、检查更新、AnyTLS/HTTPUpgrade）。核心单测见发布说明。Windows 内置 sing-box 子进程、Android libbox+VpnService；功能对照与未做项见 dist/v0.4.0/FEATURE-CHECKLIST.md。界面效果图（非真机截图）见 dist/ui-redesign2/style-e.png 与 style-h.png。
 > 鸿蒙「卓易通」兼容说明：卓易通是鸿蒙上的安卓兼容容器，可尝试装 cnm13 安卓 arm64 包；据用户反馈，容器内 VPN 大概率只覆盖容器里的安卓应用，鸿蒙原生应用不走隧道。cnm13 安卓版真机与卓易通均未实测，不要当已验证可用；鸿蒙原生应用需等鸿蒙原生版（待华为开发者账号与 VPN 权限审核）。
 > 真实订阅节点连通与真机 VPN 待用户复测，不要当稳定版日常用。
 
@@ -15,7 +15,7 @@
 - [x] 协议：VMess / VLESS（含 Reality）/ Shadowsocks / Trojan / Hysteria2 / TUIC / WireGuard / SOCKS / HTTP
 - [x] sing-box 配置生成：四模式（全局 / 绕过大陆 / 规则 / 直连）、TUN 可选、DNS、规则集
 - [x] 节点模型增删改、延迟分级与 TCP 测延迟接口
-- [x] Flutter UI 骨架：亮/深/跟随系统主题、节点列表、连接状态、四模式切换
+- [x] Flutter UI：E 卡片网格亮色+H 红黑深色、亮/深/跟随系统、节点卡片、连接状态、四模式切换（v0.5.0）
 - [x] 鸿蒙 ArkTS 工程骨架（未编译验证）
 - [x] sing-box 核心接入：Windows 内置 exe 子进程、Android libbox+VpnService（CI 构建 libbox AAR）
 - [x] 连接/流量/测延迟/订阅导入接真实核心接口，失败弹窗显示原因
