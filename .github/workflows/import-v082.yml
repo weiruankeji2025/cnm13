@@ -1,0 +1,38 @@
+name: import-v082
+on:
+  push:
+    paths:
+      - '.github/workflows/import-v082.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Import v0.8.2 source zip
+        run: |
+          set -e
+          ls -lh cnm13-source-v0.8.2.zip
+          rm -rf /tmp/src && mkdir -p /tmp/src
+          unzip -q cnm13-source-v0.8.2.zip -d /tmp/src
+          SRC=$(find /tmp/src -maxdepth 2 -name pubspec.yaml -printf '%h\n' | head -1)
+          echo "SRC=$SRC"
+          test -n "$SRC"
+          grep -n '^version:' "$SRC/pubspec.yaml"
+          grep -q 'version: 0.8.2' "$SRC/pubspec.yaml"
+          ls "$SRC/dist" || true
+          rsync -a --delete --exclude '.git' --exclude 'cnm13-source-v0.8.2.zip' --exclude '.github/workflows/build.yml' --exclude '.github/workflows/import-v082.yml' --exclude '.github/workflows/ios-unsigned.yml' --exclude '.github/workflows/ohos-source-check.yml' "$SRC/" ./
+          rm -f cnm13-source-v0.8.2.zip
+          ls .github/workflows/
+          ls dist/v0.8.2/ || true
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git status --short | head -100
+          git diff --cached --quiet && echo 'no changes' && exit 0
+          git commit -m 'release: import v0.8.2 source (sync 405 + tray UIPI fixes)'
+          git push
