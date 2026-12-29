@@ -21,7 +21,10 @@ jobs:
           unzip -o -q cnm13-source-v0.8.5.zip -d /tmp/pkg
           SRC=$(find /tmp/pkg -maxdepth 2 -name pubspec.yaml -printf '%h\n' | head -1)
           echo "SRC=$SRC"
-          rsync -a --exclude '.git' "$SRC"/ ./
+          echo "--- workflow diffs in zip (not imported, bot cannot push workflows) ---"
+          diff -ru .github/workflows "$SRC/.github/workflows" || true
+          echo "--- end workflow diffs ---"
+          rsync -a --exclude '.git' --exclude '.github/workflows' "$SRC"/ ./
           mkdir -p dist/experimental
           if [ -f /tmp/add_packet_tunnel.rb.bak ] && [ ! -f dist/experimental/add_packet_tunnel.rb ]; then cp /tmp/add_packet_tunnel.rb.bak dist/experimental/add_packet_tunnel.rb; fi
           rm -f cnm13-source-v0.8.5.zip
