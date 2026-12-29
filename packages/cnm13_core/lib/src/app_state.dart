@@ -184,7 +184,8 @@ class AppSettings {
         nodeSort: NodeSortMode.values.asNameMap()[j['nodeSort']] ??
             NodeSortMode.defaultOrder,
         logLevel: j['logLevel'] as String? ?? 'warn',
-        coreKind: CoreKind.values.asNameMap()[j['coreKind']] ?? CoreKind.singBox,
+        coreKind:
+            CoreKind.values.asNameMap()[j['coreKind']] ?? CoreKind.singBox,
         closeToTray: j['closeToTray'] as bool? ?? true,
         hotkeyEnabled: j['hotkeyEnabled'] as bool? ?? true,
         // 旧存档无此字段或规格已损坏时回退默认，不让坏规格卡启动。
@@ -334,6 +335,53 @@ class AppState {
       if (s.url == url) return s;
     }
     return null;
+  }
+
+  /// 个人中心删节点（v0.8.4）：按 id 批量删除并写同步墓碑。
+  ///
+  /// 墓碑按 stableKey 记删除时间；同 stableKey 还有存活节点
+  /// （重复导入）时不写墓碑，否则合并会把存活的那份也删掉。
+  /// 自定义名同理：无同 key 存活节点才清。选中节点被删则清空
+  /// 选中（策略组/链式引用由 UI 层清理）。返回实际删除个数；
+  /// ids 为空或全不存在时返回 0 且不改任何数据（不写墓碑、
+  /// 不动 syncUpdatedAtMs，避免无意义同步把旧墓碑顶成新墓碑）。
+  int deleteNodesByIds(Set<String> ids, {int? nowMs}) {
+    if (ids.isEmpty) return 0;
+    final removed = nodes.where((n) => ids.contains(n.id)).toList();
+    if (removed.isEmpty) return 0;
+    final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    nodes = nodes.where((n) => !ids.contains(n.id)).toList();
+    final survivingKeys = {for (final n in nodes) n.stableKey};
+    for (final n in removed) {
+      if (!survivingKeys.contains(n.stableKey)) {
+        deletedNodeKeys[n.stableKey] = now;
+        customNodeNames.remove(n.stableKey);
+      }
+    }
+    if (selectedNodeId != null && ids.contains(selectedNodeId)) {
+      selectedNodeId = null;
+    }
+    syncUpdatedAtMs = now;
+    return removed.length;
+  }
+
+  /// 个人中心删订阅（v0.8.4）：删订阅本身 + 其来源节点，
+  /// 两类墓碑都写（订阅 URL 墓碑防订阅复活、节点墓碑防
+  /// 节点复活）。手动节点（group 为 null 或别的订阅）不动。
+  /// 返回 (删除的订阅数, 删除的节点数)；订阅不存在返回 (0, 0)
+  /// 且不改数据。
+  (int, int) deleteSubscriptionByUrl(String url, {int? nowMs}) {
+    if (subscriptionByUrl(url) == null) return (0, 0);
+    final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    subscriptions = subscriptions.where((s) => s.url != url).toList();
+    deletedSubUrls[url] = now;
+    final nodeIds = {
+      for (final n in nodes)
+        if (n.group == url) n.id,
+    };
+    final removedNodes = deleteNodesByIds(nodeIds, nowMs: now);
+    syncUpdatedAtMs = now;
+    return (1, removedNodes);
   }
 
   /// 累加流量增量（UI 采样差值调用），单节点同步记账。

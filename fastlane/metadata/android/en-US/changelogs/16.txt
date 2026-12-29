@@ -1,0 +1,1 @@
+v0.8.4 Personal center: account email, sync status, sync now and sign out; search, rename, delete single or batch nodes; view and delete subscriptions. Deletions sync to other devices, including deleting all nodes.

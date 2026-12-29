@@ -388,7 +388,7 @@ class SyncClient {
         _uri(path),
         {
           'Content-Type': 'application/json',
-          'User-Agent': 'cnm13/0.8.3',
+          'User-Agent': 'cnm13/0.8.4',
           if (token != null) 'Authorization': 'Bearer $token',
         },
         body == null ? null : jsonEncode(body),
@@ -568,11 +568,26 @@ Future<MergeReport> performSync({
       // 本来就没有节点（空包/旧墓碑）时，判定云端异常，
       // 恢复本地节点并在本次上传时回传修复，绝不让同步把
       // 用户节点清零。云端有节点时的合法墓碑删除不受影响。
+      // 例外（v0.8.4 个人中心）：用户在别台设备把节点删光时，
+      // 云端包同样是 0 节点，但每个本地节点都有新于本地变更
+      // 的墓碑——这是有意删光，保险不能拦，否则删光的节点
+      // 会被本机恢复并回传复活。墓碑没覆盖全才算异常。
       final preNodes = List<ProxyNode>.of(state.nodes);
       final preSubs = List<SubscriptionInfo>.of(state.subscriptions);
+      final preUpdated = state.syncUpdatedAtMs;
       final r = mergeSyncPayload(state, remote);
       final remoteNodeCount = (remote['nodes'] as List? ?? const []).length;
-      if (preNodes.isNotEmpty && state.nodes.isEmpty && remoteNodeCount == 0) {
+      final remoteTombs = <String, int>{
+        for (final e
+            in ((remote['deletedNodeKeys'] as Map?) ?? const {}).entries)
+          '${e.key}': (e.value as num?)?.toInt() ?? 0,
+      };
+      final intentionallyDeletedAll = preNodes.isNotEmpty &&
+          preNodes.every((n) => (remoteTombs[n.stableKey] ?? 0) > preUpdated);
+      if (preNodes.isNotEmpty &&
+          state.nodes.isEmpty &&
+          remoteNodeCount == 0 &&
+          !intentionallyDeletedAll) {
         state.nodes = preNodes;
         if (state.subscriptions.isEmpty) state.subscriptions = preSubs;
         for (final n in state.nodes) {

@@ -10,6 +10,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'account_sync.dart';
 import 'core_bridge.dart';
 import 'persistence.dart';
+import 'personal_center.dart';
 import 'system_proxy.dart';
 import 'theme.dart';
 import 'tray_hotkey.dart';
@@ -33,6 +34,7 @@ enum _Section {
   rules('分流规则', Icons.rule_outlined),
   logs('日志', Icons.terminal_outlined),
   perks('薅羊毛', Icons.redeem_outlined),
+  profile('个人中心', Icons.account_circle_outlined),
   settings('设置', Icons.settings_outlined);
 
   const _Section(this.label, this.icon);
@@ -374,7 +376,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _checkUpdate({bool silent = false}) async {
-    final result = await _bridge.checkUpdate('0.8.3');
+    final result = await _bridge.checkUpdate('0.8.4');
     if (!mounted) return;
     if (result == null) {
       if (!silent) _showMessage('已是最新版（或检查更新失败，网络不通时稍后再试）');
@@ -804,6 +806,11 @@ class _HomePageState extends State<HomePage> {
                 ],
               ),
               actions: [
+                IconButton(
+                  tooltip: '个人中心',
+                  icon: const Icon(Icons.account_circle_outlined),
+                  onPressed: () => setState(() => _section = _Section.profile),
+                ),
                 PopupMenuButton<ThemeMode>(
                   tooltip: '主题',
                   icon: const Icon(Icons.brightness_6_outlined),
@@ -926,7 +933,7 @@ class _HomePageState extends State<HomePage> {
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 8, 8, 16),
               child: Text(
-                'sing-box v1.14.12\nXray v26.12.22\ncnm13 v0.8.3',
+                'sing-box v1.14.12\nXray v26.12.22\ncnm13 v0.8.4',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant),
               ),
@@ -968,6 +975,14 @@ class _HomePageState extends State<HomePage> {
       _Section.perks => const _PlaceholderPage(
           title: '薅羊毛',
           message: '暂无数据。\n优惠信息见 weiruan.org 薅羊毛专栏。',
+        ),
+      _Section.profile => PersonalCenterPage(
+          controller: _accountSync,
+          state: _state,
+          onDeleteNodes: _profileDeleteNodes,
+          onDeleteSubscription: _deleteSubscription,
+          onRenameNode: _profileRenameNode,
+          onGoSettings: () => setState(() => _section = _Section.settings),
         ),
       _Section.settings => _buildSettingsPage(context),
     };
@@ -2136,6 +2151,35 @@ class _HomePageState extends State<HomePage> {
     final note = _cleanupNodeRefs();
     _syncSelectionToState();
     await _applyChange('已删除节点 $name${note ?? ''}');
+  }
+
+  /// 个人中心批量删节点（v0.8.4）：走核心 deleteNodesByIds
+  /// 写同步墓碑，再刷 UI 列表/清理引用/落盘+标记待同步，
+  /// 与节点页删除同一条路径，登录时删减同步到其他设备。
+  Future<int> _profileDeleteNodes(Set<String> ids) async {
+    _state.nodes = _coreNodes;
+    final removed = _state.deleteNodesByIds(ids);
+    if (removed == 0) return 0;
+    setState(() {
+      _nodes = _withDisplayNames(_state.nodes.map(NodeItem.fromCore).toList());
+    });
+    final note = _cleanupNodeRefs();
+    _syncSelectionToState();
+    await _applyChange('已删除 $removed 个节点${note ?? ''}'
+        '${_accountSync.loggedIn ? '，将同步到其他设备' : ''}');
+    return removed;
+  }
+
+  /// 个人中心改名：自定义名覆盖层，立即落盘+待同步。
+  bool _profileRenameNode(core.ProxyNode node, String newName) {
+    if (!_state.renameNode(node, newName)) {
+      _showMessage('名字不能为空');
+      return false;
+    }
+    setState(_refreshDisplayNames);
+    _persist();
+    _showMessage('已改名为「${newName.trim()}」，重启和订阅刷新都保留');
+    return true;
   }
 
   Widget _buildImportedSubscriptions(BuildContext context) {
@@ -3343,7 +3387,7 @@ class _HomePageState extends State<HomePage> {
               }),
               ListTile(
                 title: const Text('立即检查更新'),
-                subtitle: const Text('当前 v0.8.3'),
+                subtitle: const Text('当前 v0.8.4'),
                 trailing: const Icon(Icons.system_update_outlined),
                 onTap: () => _checkUpdate(),
               ),
@@ -3408,6 +3452,7 @@ class _HomePageState extends State<HomePage> {
               _Section.chain,
               _Section.rules,
               _Section.logs,
+              _Section.profile,
             ])
               ListTile(
                 leading: Icon(section.icon),
@@ -3419,7 +3464,10 @@ class _HomePageState extends State<HomePage> {
         ),
       ),
       const SizedBox(height: 12),
-      AccountSyncCard(controller: _accountSync),
+      AccountSyncCard(
+        controller: _accountSync,
+        onOpenProfile: () => setState(() => _section = _Section.profile),
+      ),
       const SizedBox(height: 12),
       Card(
         child: Padding(
@@ -3449,7 +3497,7 @@ class _HomePageState extends State<HomePage> {
               ),
               const SizedBox(height: 8),
               Text(
-                'cnm13 v0.8.3 · 威软科技多核心代理客户端\n'
+                'cnm13 v0.8.4 · 威软科技多核心代理客户端\n'
                 '核心 sing-box（GPL-3.0）+ Xray-core（MPL-2.0，Windows）\n'
                 '不内置节点、不卖节点，请自备订阅或节点链接。',
                 style: TextStyle(

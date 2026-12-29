@@ -237,9 +237,13 @@ class AccountSyncController extends ChangeNotifier {
 
 /// 设置页「账号与同步」卡片。
 class AccountSyncCard extends StatelessWidget {
-  const AccountSyncCard({super.key, required this.controller});
+  const AccountSyncCard(
+      {super.key, required this.controller, this.onOpenProfile});
 
   final AccountSyncController controller;
+
+  /// 个人中心入口（v0.8.4）：账号/节点删减/订阅管理。
+  final VoidCallback? onOpenProfile;
 
   @override
   Widget build(BuildContext context) {
@@ -306,6 +310,14 @@ class AccountSyncCard extends StatelessWidget {
                       ),
                     ],
                   ),
+                if (onOpenProfile != null) ...[
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: onOpenProfile,
+                    icon: const Icon(Icons.account_circle_outlined, size: 18),
+                    label: const Text('个人中心：删减节点 / 管理订阅'),
+                  ),
+                ],
                 const SizedBox(height: 8),
                 Row(
                   children: [

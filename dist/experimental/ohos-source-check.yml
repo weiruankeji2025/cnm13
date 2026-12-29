@@ -1,0 +1,48 @@
+name: ohos-source-check (鸿蒙源码检查，不出 HAP)
+
+# 如实说明：GitHub 官方 runner 没有鸿蒙 SDK / DevEco 工具链，
+# 华为也没有官方 CI 镜像，HAP 无法在 GitHub Actions 里打包。
+# 本 workflow 只做源码完整性检查（防文件丢失/配置损坏），
+# 不产出 HAP、不冒充构建成功。HAP 本地打包步骤见
+# dist/experimental/README-EXPERIMENTAL.md 鸿蒙一节。
+
+on:
+  workflow_dispatch:
+
+jobs:
+  ohos-source-check:
+    name: 鸿蒙源码完整性检查
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 检查工程文件齐全
+        shell: bash
+        run: |
+          set -uo pipefail
+          echo '--- harmony 文件树 ---'; find harmony -type f | sort || echo 'harmony 目录不存在'
+          missing=0
+          for f in \
+            harmony/AppScope/app.json5 \
+            harmony/build-profile.json5 \
+            harmony/oh-package.json5 \
+            harmony/hvigorfile.ts \
+            harmony/entry/build-profile.json5 \
+            harmony/entry/oh-package.json5 \
+            harmony/entry/hvigorfile.ts \
+            harmony/entry/src/main/module.json5 \
+            harmony/entry/src/main/ets/entryability/EntryAbility.ets \
+            harmony/entry/src/main/ets/vpnextension/VpnExtensionAbility.ets \
+            harmony/entry/src/main/ets/pages/Index.ets \
+            harmony/entry/src/main/ets/core/VpnCore.ets \
+            harmony/entry/src/main/resources/base/media/app_icon.png \
+            harmony/entry/src/main/resources/base/profile/main_pages.json; do
+            test -f "$f" || { echo "缺文件: $f"; missing=1; }
+          done
+          grep -Eq '"type"[[:space:]]*:[[:space:]]*"vpn"' harmony/entry/src/main/module.json5 || { echo 'module.json5 未声明 vpn 扩展'; missing=1; }
+          grep -q 'org.weiruan.cnm13' harmony/AppScope/app.json5 || { echo 'app.json5 bundleName 不符'; missing=1; }
+          test "$missing" -eq 0 || { echo '检查未通过，缺失见上'; exit 1; }
+          echo '鸿蒙源码完整性检查通过（未编译，HAP 需本地 DevEco 打包）'
+          {
+            echo '### 鸿蒙实验版'
+            echo '本检查不出 HAP。本地 DevEco 自签名打包步骤见 dist/experimental/README-EXPERIMENTAL.md。'
+          } >> "$GITHUB_STEP_SUMMARY"
