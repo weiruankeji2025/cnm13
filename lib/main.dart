@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cnm13_core/cnm13_core.dart' as core;
 import 'package:flutter/material.dart';
 
@@ -28,39 +30,75 @@ class Cnm13App extends StatefulWidget {
   State<Cnm13App> createState() => _Cnm13AppState();
 }
 
-class _Cnm13AppState extends State<Cnm13App> {
+class _Cnm13AppState extends State<Cnm13App> with WidgetsBindingObserver {
   late ThemeMode _themeMode = _toThemeMode(widget.state.themeMode);
 
+  /// 保存失败提示走全局 messenger，主题切换等不在 HomePage 内的
+  /// 保存失败也必须让用户看见（v0.3.1 主题保存失败被静默吞，
+  /// 正是节点丢了却没人知道的原因之一）。
+  final _messengerKey = GlobalKey<ScaffoldMessengerState>();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// 切后台/退出前再落盘一次：每次变更本已立即保存，这里兜底
+  /// 最后一笔变更与关窗口之间的竞态。
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached ||
+        state == AppLifecycleState.hidden) {
+      unawaited(_saveWithFeedback());
+    }
+  }
+
   static ThemeMode _toThemeMode(core.AppThemeMode mode) => switch (mode) {
-    core.AppThemeMode.light => ThemeMode.light,
-    core.AppThemeMode.dark => ThemeMode.dark,
-    core.AppThemeMode.system => ThemeMode.system,
-  };
+        core.AppThemeMode.light => ThemeMode.light,
+        core.AppThemeMode.dark => ThemeMode.dark,
+        core.AppThemeMode.system => ThemeMode.system,
+      };
 
   static core.AppThemeMode _fromThemeMode(ThemeMode mode) => switch (mode) {
-    ThemeMode.light => core.AppThemeMode.light,
-    ThemeMode.dark => core.AppThemeMode.dark,
-    ThemeMode.system => core.AppThemeMode.system,
-  };
+        ThemeMode.light => core.AppThemeMode.light,
+        ThemeMode.dark => core.AppThemeMode.dark,
+        ThemeMode.system => core.AppThemeMode.system,
+      };
 
   Future<void> _save() => widget.storage.store.save(widget.state);
 
   void _onThemeModeChanged(ThemeMode mode) {
     setState(() => _themeMode = mode);
     widget.state.themeMode = _fromThemeMode(mode);
-    // 保存失败不阻塞切换；设置页可看存储路径排查。
-    _saveQuietly();
+    // 保存失败不阻塞切换，但必须可见提示，绝不静默吞。
+    unawaited(_saveWithFeedback());
   }
 
-  Future<void> _saveQuietly() async {
+  Future<void> _saveWithFeedback() async {
     try {
       await _save();
-    } catch (_) {}
+    } catch (e) {
+      _messengerKey.currentState?.showSnackBar(
+        SnackBar(
+          content: Text('保存设置失败，重启可能丢失：$e\n路径：${widget.storage.path}'),
+          duration: const Duration(seconds: 8),
+        ),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      scaffoldMessengerKey: _messengerKey,
       title: 'cnm13',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),

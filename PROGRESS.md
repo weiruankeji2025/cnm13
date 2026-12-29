@@ -57,6 +57,11 @@
 - [ ] 真实订阅节点连通、安卓真机 VPN、Windows 真机连接（待用户测试订阅/真机）；本机沙箱外网出口受限，example.com 经代理未通不作配置结论。
 - [ ] iOS/鸿蒙仍待开发者账号。
 
+## 2026-12-29 v0.3.2 紧急修复持久化（用户实测关掉重开节点不在了）
+- 根因：旧 AppStateStore.save() 写 state.json.tmp 后 rename 覆盖 state.json；Windows 上 Dart File.rename（MoveFile 无 REPLACE_EXISTING）目标已存在必抛错，第一次保存后之后每次保存全失败，新数据只留在 .tmp 且 load() 不读 .tmp。先切主题/模式等触发过保存后添加的节点永远落不了盘。Linux 单测 rename 可覆盖，故旧测试全绿未测出。
+- 修复：保存串行排队+调用瞬间快照+唯一临时文件；替换走 Windows 安全路径（旧文件改名备份→临时文件就位→删备份，失败改回，占用重试）；最终失败把内容留在固定 .tmp 供下次启动恢复并抛错；load() 自动采用旧版遗留 .tmp（用户 v0.3.1 丢的节点大概率可找回）并迁移，legacyPaths 旧位置迁移（Android 临时目录回退等）；主题保存失败改可见提示（原静默吞）；切后台/退出前兜底落盘；恢复成功界面提示。
+- 验证：核心单测 74/74（新增 persistence_test 8 项：模拟重启全字段、重复覆盖、并发 20 保存、遗留 .tmp 恢复、损坏恢复、旧位置迁移、保存失败抛错、删除不复活）；跨进程 e2e（tool/persistence_e2e.dart save/load 两进程）通过。Windows 真机待用户复测（本机 Linux 无法复现 Windows rename 失败本身）。
+
 ## 2026-12-29 v0.3.1 性能优化（用户实测速度慢+系统卡）
 - 核心配置：log warn、DNS 分流（国内域名本地解析/其余远程DoH）、prefer_ipv4、乐观DNS缓存+store_dns、sniff action、tcp_fast_open、规则集7天更新、urltest idle_timeout、cache.db 可写目录；multiplex 可选默认关。附带修 Reality 无 fp 缺 uTLS 拒启动。
 - UI：全页每秒重绘改局部刷新、流量改 /traffic 流式零轮询、测延迟限并发8、子进程日志限流、ProxyOverride 补 127.*、HttpClient 复用。

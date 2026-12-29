@@ -72,6 +72,32 @@ SystemProxyState parseRegQuery(String out) {
   );
 }
 
+/// 接管时写入的 ProxyOverride（纯函数，可单测）：保留用户原有条目，
+/// 并确保本地地址全部直连——localhost、整个 127.* 回环段、::1 与
+/// <local>（无点主机名）。缺 127.* 时浏览器访问 127.0.0.2 等回环
+/// 地址会绕进自家代理形成回环/额外延迟。
+String buildProxyOverride(String? current) {
+  final entries = <String>[];
+  final seen = <String>{};
+  void add(String e) {
+    final v = e.trim();
+    if (v.isEmpty) return;
+    if (seen.add(v.toLowerCase())) entries.add(v);
+  }
+
+  current?.split(';').forEach(add);
+  for (final local in const [
+    'localhost',
+    '127.*',
+    '127.0.0.1',
+    '::1',
+    '<local>',
+  ]) {
+    add(local);
+  }
+  return entries.join(';');
+}
+
 class WindowsSystemProxy {
   WindowsSystemProxy({required this.backupFile, this.port = 2080});
 
@@ -179,12 +205,7 @@ class WindowsSystemProxy {
     backupFile.parent.createSync(recursive: true);
     backupFile.writeAsStringSync(jsonEncode(current.toJson()));
     // 保留用户原 ProxyOverride 并补本地地址直连，避免回环。
-    final override = <String>{
-      ...?(current.override?.split(';').map((e) => e.trim())),
-      '127.0.0.1',
-      'localhost',
-      '<local>',
-    }.where((e) => e.isNotEmpty).join(';');
+    final override = buildProxyOverride(current.override);
     await _writeValue('ProxyServer', 'REG_SZ', proxyServer);
     await _writeValue('ProxyOverride', 'REG_SZ', override);
     await _writeValue('ProxyEnable', 'REG_DWORD', '1');

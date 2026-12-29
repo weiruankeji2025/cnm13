@@ -79,12 +79,13 @@ class _LiveStats {
     TrafficStats? traffic,
     double? downRate,
     double? upRate,
-  }) => _LiveStats(
-    duration: duration ?? this.duration,
-    traffic: traffic ?? this.traffic,
-    downRate: downRate ?? this.downRate,
-    upRate: upRate ?? this.upRate,
-  );
+  }) =>
+      _LiveStats(
+        duration: duration ?? this.duration,
+        traffic: traffic ?? this.traffic,
+        downRate: downRate ?? this.downRate,
+        upRate: upRate ?? this.upRate,
+      );
 }
 
 class _HomePageState extends State<HomePage> {
@@ -137,6 +138,14 @@ class _HomePageState extends State<HomePage> {
       bridge.restoreSettings(mode: _mode, tun: _tunEnabled);
     }
     _syncTimer();
+    if (widget.storage.recoveredFromLegacy) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _showMessage('已从旧版遗留文件找回节点/设置（此前保存失败未落盘），'
+              '现已迁移到正式存储位置。');
+        }
+      });
+    }
   }
 
   /// 把 UI 节点列表同步回状态并保存到本地 JSON（变更自动保存）。
@@ -152,7 +161,18 @@ class _HomePageState extends State<HomePage> {
     try {
       await widget.onSave();
     } catch (e) {
-      if (mounted) _showMessage('保存设置失败：$e');
+      // 保存失败必须醒目：停留 8 秒并带路径，方便排查，
+      // 不能一闪而过让用户以为已保存（v0.3.1 丢节点教训）。
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text('保存失败，重启可能丢失：$e\n路径：${widget.storage.path}'),
+              duration: const Duration(seconds: 8),
+            ),
+          );
+      }
     }
   }
 
@@ -165,9 +185,9 @@ class _HomePageState extends State<HomePage> {
   }
 
   List<core.ProxyNode> get _coreNodes => [
-    for (final n in _nodes)
-      if (n.coreNode != null) n.coreNode!,
-  ];
+        for (final n in _nodes)
+          if (n.coreNode != null) n.coreNode!,
+      ];
 
   String? _nodeNameById(String? id) {
     for (final n in _nodes) {
@@ -216,13 +236,13 @@ class _HomePageState extends State<HomePage> {
   }
 
   ConnectRequest _buildRequest() => ConnectRequest(
-    nodes: _nodes,
-    selected: _selectedNode,
-    groups: _state.groups,
-    activeGroupId: _state.activeGroupId,
-    chain: _state.chain,
-    customRules: _state.customRules,
-  );
+        nodes: _nodes,
+        selected: _selectedNode,
+        groups: _state.groups,
+        activeGroupId: _state.activeGroupId,
+        chain: _state.chain,
+        customRules: _state.customRules,
+      );
 
   /// 当前连接的展示名：链式开启显示两跳路径，自动组显示组名，
   /// 否则显示选中节点名。
@@ -262,8 +282,7 @@ class _HomePageState extends State<HomePage> {
       _showMessage(message);
       return;
     }
-    final invalid =
-        _state.chain.validate(_coreNodes) ??
+    final invalid = _state.chain.validate(_coreNodes) ??
         _state.customRules
             .where((r) => r.enabled)
             .map((r) => r.validate())
@@ -611,7 +630,7 @@ class _HomePageState extends State<HomePage> {
             Padding(
               padding: const EdgeInsets.all(16),
               child: Text(
-                '核心 sing-box（GPL-3.0）\ncnm13 v0.3.1\n主题：默认亮色，可切换',
+                '核心 sing-box（GPL-3.0）\ncnm13 v0.3.2\n主题：默认亮色，可切换',
                 style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
               ),
             ),
@@ -649,9 +668,9 @@ class _HomePageState extends State<HomePage> {
       _Section.chain => _buildChainPage(context),
       _Section.rules => _buildRulesPage(context),
       _Section.perks => const _PlaceholderPage(
-        title: '薅羊毛',
-        message: '暂无数据。\n优惠信息见 weiruan.org 薅羊毛专栏。',
-      ),
+          title: '薅羊毛',
+          message: '暂无数据。\n优惠信息见 weiruan.org 薅羊毛专栏。',
+        ),
       _Section.settings => _buildSettingsPage(context),
     };
   }
@@ -788,11 +807,11 @@ class _HomePageState extends State<HomePage> {
                   Text(
                     _connected
                         ? '${_selectedNode.protocol} · 连接时长 ${_durationText(live.duration)}'
-                              ' · 本地代理 127.0.0.1:2080'
-                              '${_bridge.connectionStatus == null ? '' : '\n${_bridge.connectionStatus}'}'
+                            ' · 本地代理 127.0.0.1:2080'
+                            '${_bridge.connectionStatus == null ? '' : '\n${_bridge.connectionStatus}'}'
                         : _nodes.isEmpty
-                        ? '先导入订阅或添加节点'
-                        : '选择节点后点「连接」',
+                            ? '先导入订阅或添加节点'
+                            : '选择节点后点「连接」',
                     style: TextStyle(
                       fontSize: 12,
                       color: scheme.onSurfaceVariant,
@@ -1051,9 +1070,8 @@ class _HomePageState extends State<HomePage> {
                     Text(
                       node.name,
                       style: TextStyle(
-                        fontWeight: selected
-                            ? FontWeight.w700
-                            : FontWeight.w400,
+                        fontWeight:
+                            selected ? FontWeight.w700 : FontWeight.w400,
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -1262,9 +1280,8 @@ class _HomePageState extends State<HomePage> {
                       IconButton(
                         icon: const Icon(Icons.refresh),
                         tooltip: '刷新订阅',
-                        onPressed: _busy
-                            ? null
-                            : () => _refreshSubscription(urls[i]),
+                        onPressed:
+                            _busy ? null : () => _refreshSubscription(urls[i]),
                       ),
                       IconButton(
                         icon: const Icon(Icons.delete_outline),
@@ -1387,7 +1404,7 @@ class _HomePageState extends State<HomePage> {
             Text(
               isAuto
                   ? '成员 ${members.length} 个节点 · 核心每 ${group.intervalSeconds ~/ 60} 分钟测速选优'
-                        '${fastest == null ? ' · 尚未测延迟' : ' · 当前最快 ${fastest.name} ${fastest.latencyMs} ms'}'
+                      '${fastest == null ? ' · 尚未测延迟' : ' · 当前最快 ${fastest.name} ${fastest.latencyMs} ms'}'
                   : '成员 ${members.length} 个节点 · 当前选中 ${_nodeNameById(group.selectedNodeId) ?? '未选'}',
               style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
             ),
@@ -1485,7 +1502,7 @@ class _HomePageState extends State<HomePage> {
               subtitle: Text(
                 chain.enabled
                     ? '${_nodeNameById(chain.entryNodeId) ?? '未选入口'} → '
-                          '${_nodeNameById(chain.exitNodeId) ?? '未选出口'}'
+                        '${_nodeNameById(chain.exitNodeId) ?? '未选出口'}'
                     : '关闭时按策略组/选中节点连接',
               ),
               value: chain.enabled,
@@ -1798,8 +1815,7 @@ class _ImportSubscriptionDialogState extends State<_ImportSubscriptionDialog> {
         maxLines: 4,
         decoration: InputDecoration(
           labelText: '订阅链接 / 节点链接',
-          hintText:
-              'https://… 订阅，或 vmess:// vless:// trojan:// ss:// '
+          hintText: 'https://… 订阅，或 vmess:// vless:// trojan:// ss:// '
               'hysteria2:// tuic:// socks:// 节点链接，可多行批量粘贴，'
               '裸 base64 的 vmess 内容也行',
           helperText: core.supportedImportFormats,
@@ -1854,8 +1870,7 @@ class _AddNodeDialogState extends State<_AddNodeDialog> {
         maxLines: 4,
         decoration: InputDecoration(
           labelText: '节点分享链接',
-          hintText:
-              'vmess://… / vless://… / trojan://… / ss://… / '
+          hintText: 'vmess://… / vless://… / trojan://… / ss://… / '
               'hysteria2://… / tuic://… / socks://…，'
               '裸 base64 的 vmess 内容也行，可多行批量粘贴',
           helperText: core.supportedImportFormats,
@@ -1877,10 +1892,10 @@ class _AddNodeDialogState extends State<_AddNodeDialog> {
 }
 
 String _ruleTypeLabel(core.RuleMatchType type) => switch (type) {
-  core.RuleMatchType.domainSuffix => '域名后缀',
-  core.RuleMatchType.domainKeyword => '域名关键字',
-  core.RuleMatchType.ipCidr => 'IP CIDR',
-};
+      core.RuleMatchType.domainSuffix => '域名后缀',
+      core.RuleMatchType.domainKeyword => '域名关键字',
+      core.RuleMatchType.ipCidr => 'IP CIDR',
+    };
 
 /// 添加自定义分流规则弹窗：选匹配类型与动作，核心层校验通过才返回。
 class _AddRuleDialog extends StatefulWidget {

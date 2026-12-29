@@ -5,7 +5,7 @@
 威软科技多核心代理客户端。四端一致（Windows / Android / iOS / 鸿蒙），默认亮色主题，可切换深色/跟随系统。
 核心使用开源 [sing-box](https://github.com/SagerNet/sing-box)（GPL-3.0，保留署名）。界面与代码为自有实现，不照搬任何现有客户端。
 
-> 状态：v0.3.1（性能优化版，含 v0.3.0 全部功能）。策略组（自动测延迟选优/手动切换）、链式代理两跳、自定义分流规则、节点/订阅/主题持久化已落地；Android 改分架构 APK（arm64-v8a 单独包，大幅小于此前 280MB 全架构包，真实体积以 CI 产物为准）。导入智能识别、无示例节点、不内置节点。Windows 内置 sing-box 子进程、Android libbox+VpnService 已接入代码，iOS NetworkExtension 与鸿蒙 ArkTS 代码骨架已补齐但缺开发者账号/权限审核无法编译分发，
+> 状态：v0.3.2（紧急修复 Windows 持久化：v0.3.1 在 Windows 上第二次保存起 rename 覆盖已存在状态文件必失败，添加的节点重启即丢；本版改 Windows 安全替换+并发排队+旧版遗留文件自动找回，含 v0.3.1 性能优化与 v0.3.0 全部功能）。策略组（自动测延迟选优/手动切换）、链式代理两跳、自定义分流规则、节点/订阅/主题持久化；Android 改分架构 APK（arm64-v8a 单独包，大幅小于此前 280MB 全架构包，真实体积以 CI 产物为准）。导入智能识别、无示例节点、不内置节点。Windows 内置 sing-box 子进程、Android libbox+VpnService 已接入代码，iOS NetworkExtension 与鸿蒙 ArkTS 代码骨架已补齐但缺开发者账号/权限审核无法编译分发，
 > 本机已用官方 sing-box 1.14.12 实测配置校验与本地链路转发（见 PROGRESS.md）；
 > 真实订阅节点连通与真机 VPN 待用户测试订阅/真机复测，不要当稳定版日常用。
 
