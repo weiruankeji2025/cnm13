@@ -1,0 +1,43 @@
+name: tmp-import-v0.3.2
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Import v0.3.2 source and self-clean
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/src && mkdir -p /tmp/src
+          unzip -q cnm13-source-v0.3.2.zip -d /tmp/src
+          ls -la /tmp/src
+          SRC=/tmp/src
+          if [ ! -f "$SRC/pubspec.yaml" ]; then
+            d=$(find /tmp/src -mindepth 1 -maxdepth 1 -type d | head -1)
+            echo "top dir: $d"
+            test -n "$d"
+            SRC="$d"
+          fi
+          test -f "$SRC/pubspec.yaml"
+          grep -n "0.3.2" "$SRC/pubspec.yaml" || true
+          ls -la .github/workflows/
+          rsync -a --delete --exclude '.git/' --exclude '__MACOSX/' --exclude '.DS_Store' --exclude 'cnm13-source-v0.3.2.zip' --exclude '.github/workflows/tmp-import-v032.yml' --exclude '.github/workflows/release.yml' --exclude '.github/workflows/release-v020.yml' --exclude '.github/workflows/release-v022.yml' --exclude '.github/workflows/release-v031.yml' "$SRC"/ ./
+          rm -f cnm13-source-v0.3.2.zip .github/workflows/tmp-import-v032.yml
+          test -f .github/workflows/release.yml
+          test -f .github/workflows/build.yml
+          test ! -e cnm13-source-v0.3.2.zip
+          test ! -e .github/workflows/tmp-import-v032.yml
+          grep -rn "0.3.2" pubspec.yaml || true
+          ls -la .github/workflows/
+          git config user.name "weiruankeji2025"
+          git config user.email "weiruankeji2025@users.noreply.github.com"
+          git add -A
+          git status --short
+          git diff --cached --stat
+          git commit -m "release: cnm13 v0.3.2 fix Windows persistence node loss"
+          git push origin HEAD:main
