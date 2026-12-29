@@ -1,5 +1,18 @@
 # cnm13 第一期进度
 
+## 2026-12-29 v0.7.0 账号登录与节点同步（路线图第 7 项，用户拍板插队）
+- 拍板：开放注册+邮箱验证+限流、恢复码强制、节点/订阅/设置同步。
+- 核心层 sync_crypto.dart（SHA-256/PBKDF2/AES-256-GCM 纯 Dart，
+  FIPS/RFC/NIST 向量锁定）+ sync.dart（打包/条目合并/墓碑/乐观锁
+  重试/REST 客户端/.cnm13bak 加密备份）；UI lib/ui/account_sync.dart
+  （注册恢复码强制确认/验证/登录/找回/立即同步，PBKDF2 走 isolate）。
+- 服务器插件 1.0.0 在 workspace/cnm13-account/（设置页/Turnstile
+  预留/恢复码找回/原子乐观锁/prelogin 取 salt）。
+- 验证：核心单测 126/126（新增同步 15 项）、UI 冒烟 4/4、
+  analyze 无错误（仅原有 material 弃用提示）。
+- 未测：真实 WP 接口联调、验证码邮件送达、真机多设备同步、
+  Turnstile 开启时 App 注册（暂拦并提示）。
+
 ## 2026-12-29 v0.6.0 Windows 托盘与全局热键（完善路线图第 1 项）
 - 路线图 dist/ROADMAP.md：1托盘热键 2 Xray双核心 3正式签名+安装包 4 TUN 5真机测速优化(等反馈) 6 iOS/鸿蒙(卡账号) 7账号同步(设计 dist/ACCOUNT-SYNC-DESIGN.md，零知识加密，待拍板)。
 - 托盘/热键 Win32 原生实现（lib/ui/tray_hotkey.dart，dart:ffi+独立 isolate 消息循环，零新依赖）：右键菜单显示/隐藏/连接断开/模式切换/退出、双击恢复、关窗最小化到托盘(设置可关，托盘失败自动走退出)、全局热键默认 Ctrl+Shift+P(设置可改可关，冲突报错保留旧热键)、Explorer 重启恢复图标。核心层纯逻辑 packages/cnm13_core/lib/src/desktop.dart。

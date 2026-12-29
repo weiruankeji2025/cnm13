@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import 'account_sync.dart';
 import 'core_bridge.dart';
 import 'persistence.dart';
 import 'system_proxy.dart';
@@ -122,6 +123,14 @@ class _HomePageState extends State<HomePage> {
 
   /// Windows 托盘/全局热键（v0.6.0）；非 Windows 或初始化失败为 null/
   /// 未就绪，此时关窗走正常退出，绝不藏窗口。
+  /// 账号同步（v0.7.0）：登录后节点/订阅/设置零知识加密同步。
+  late final AccountSyncController _accountSync = AccountSyncController(
+    accountFilePath: widget.storage.path.replaceAll(
+        RegExp(r'[^/\\]+$'), 'cnm13-account.json'),
+    state: _state,
+    onMerged: _refreshFromState,
+    showMessage: _showMessage,
+  );
   WindowsTrayHotkey? _tray;
   AppLifecycleListener? _lifecycleListener;
   bool _trayBalloonShown = false;
@@ -161,6 +170,7 @@ class _HomePageState extends State<HomePage> {
       onExitRequested: _onExitRequested,
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_accountSync.load());
       unawaited(_initTray());
       _autoUpdateDueSubscriptions();
       if (_state.settings.checkUpdateOnStart) _checkUpdate(silent: true);
@@ -177,10 +187,42 @@ class _HomePageState extends State<HomePage> {
 
   /// 把 UI 节点列表同步回状态并保存到本地 JSON（变更自动保存）。
   void _persist() {
-    _state.nodes = [
+    final newNodes = [
       for (final n in _nodes)
         if (n.coreNode != null) n.coreNode!,
     ];
+    // 同步墓碑：本次消失的节点记删除时间，防多设备合并复活；
+    // 重新出现的节点清墓碑。
+    final newKeys = {for (final n in newNodes) n.stableKey};
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (final old in _state.nodes) {
+      if (!newKeys.contains(old.stableKey)) {
+        _state.deletedNodeKeys[old.stableKey] = now;
+      }
+    }
+    _state.deletedNodeKeys.removeWhere((k, _) => newKeys.contains(k));
+    _state.nodes = newNodes;
+    _state.syncUpdatedAtMs = now;
+    unawaited(_saveWithFeedback());
+    _accountSync.markDirty();
+  }
+
+  /// 同步合并/备份导入后，把状态刷回 UI（节点列表/模式/主题）。
+  void _refreshFromState() {
+    if (!mounted) return;
+    setState(() {
+      _mode = ProxyMode.fromCore(_state.mode);
+      _nodes = _withDisplayNames(_state.nodes.map(NodeItem.fromCore).toList());
+      final idx =
+          _nodes.indexWhere((n) => n.coreNode?.id == _state.selectedNodeId);
+      _selectedNodeIndex = idx < 0 ? 0 : idx;
+    });
+    widget.onThemeModeChanged(switch (_state.themeMode) {
+      core.AppThemeMode.light => ThemeMode.light,
+      core.AppThemeMode.dark => ThemeMode.dark,
+      core.AppThemeMode.system => ThemeMode.system,
+    });
+    _bridge.applySettings(_state.settings);
     unawaited(_saveWithFeedback());
   }
 
@@ -292,6 +334,7 @@ class _HomePageState extends State<HomePage> {
       await widget.onSave();
     } catch (_) {}
     _tray?.shutdown();
+    _accountSync.dispose();
   }
 
   /// 给节点列表套自定义名（改名覆盖层，订阅刷新后也命中）。
@@ -317,7 +360,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _checkUpdate({bool silent = false}) async {
-    final result = await _bridge.checkUpdate('0.6.0');
+    final result = await _bridge.checkUpdate('0.7.0');
     if (!mounted) return;
     if (result == null) {
       if (!silent) _showMessage('已是最新版（或检查更新失败，网络不通时稍后再试）');
@@ -510,6 +553,7 @@ class _HomePageState extends State<HomePage> {
     _live.dispose();
     _lifecycleListener?.dispose();
     _tray?.shutdown();
+    _accountSync.dispose();
     if (_connected) _bridge.disconnect();
     super.dispose();
   }
@@ -868,7 +912,7 @@ class _HomePageState extends State<HomePage> {
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 8, 8, 16),
               child: Text(
-                'sing-box\nv1.14.12\ncnm13 v0.6.0',
+                'sing-box\nv1.14.12\ncnm13 v0.7.0',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant),
               ),
@@ -2329,6 +2373,7 @@ class _HomePageState extends State<HomePage> {
     }
     setState(() {
       _state.subscriptions.removeWhere((s) => s.url == url);
+      _state.deletedSubUrls[url] = DateTime.now().millisecondsSinceEpoch;
       _nodes = _nodes.where((n) => n.coreNode?.group != url).toList();
     });
     final note = _cleanupNodeRefs();
@@ -3243,7 +3288,7 @@ class _HomePageState extends State<HomePage> {
               }),
               ListTile(
                 title: const Text('立即检查更新'),
-                subtitle: const Text('当前 v0.6.0'),
+                subtitle: const Text('当前 v0.7.0'),
                 trailing: const Icon(Icons.system_update_outlined),
                 onTap: () => _checkUpdate(),
               ),
@@ -3319,6 +3364,8 @@ class _HomePageState extends State<HomePage> {
         ),
       ),
       const SizedBox(height: 12),
+      AccountSyncCard(controller: _accountSync),
+      const SizedBox(height: 12),
       Card(
         child: Padding(
           padding: const EdgeInsets.all(16),
@@ -3347,7 +3394,7 @@ class _HomePageState extends State<HomePage> {
               ),
               const SizedBox(height: 8),
               Text(
-                'cnm13 v0.6.0 · 威软科技多核心代理客户端\n'
+                'cnm13 v0.7.0 · 威软科技多核心代理客户端\n'
                 '核心 sing-box（GPL-3.0）\n'
                 '不内置节点、不卖节点，请自备订阅或节点链接。',
                 style: TextStyle(

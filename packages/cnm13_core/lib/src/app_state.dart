@@ -219,6 +219,14 @@ class AppState {
   ChainConfig chain;
   List<CustomRule> customRules;
 
+  /// 同步删除墓碑（v0.7.0）：stableKey/订阅URL → 删除时间 ms，
+  /// 防多设备合并时已删条目复活。条目重新添加时清除对应墓碑。
+  Map<String, int> deletedNodeKeys;
+  Map<String, int> deletedSubUrls;
+
+  /// 本地设置最后变更/同步时间 ms（同步设置整段 LWW 比较用）。
+  int syncUpdatedAtMs;
+
   AppState({
     List<ProxyNode>? nodes,
     List<SubscriptionInfo>? subscriptions,
@@ -236,6 +244,9 @@ class AppState {
     this.activeGroupId,
     ChainConfig? chain,
     List<CustomRule>? customRules,
+    Map<String, int>? deletedNodeKeys,
+    Map<String, int>? deletedSubUrls,
+    this.syncUpdatedAtMs = 0,
   })  : nodes = nodes ?? [],
         subscriptions = subscriptions ??
             [
@@ -247,7 +258,9 @@ class AppState {
         nodeTrafficBytes = nodeTrafficBytes ?? {},
         groups = groups ?? defaultStrategyGroups(),
         chain = chain ?? ChainConfig(),
-        customRules = customRules ?? [] {
+        customRules = customRules ?? [],
+        deletedNodeKeys = deletedNodeKeys ?? {},
+        deletedSubUrls = deletedSubUrls ?? {} {
     activeGroupId ??= this.groups.isEmpty ? null : this.groups.last.id; // 默认手动组
   }
 
@@ -371,6 +384,9 @@ class AppState {
         'activeGroupId': activeGroupId,
         'chain': chain.toJson(),
         'customRules': [for (final r in customRules) r.toJson()],
+        'deletedNodeKeys': deletedNodeKeys,
+        'deletedSubUrls': deletedSubUrls,
+        'syncUpdatedAtMs': syncUpdatedAtMs,
       }..removeWhere((k, v) => v == null);
 
   String encode() => jsonEncode(toJson());
@@ -431,6 +447,15 @@ class AppState {
           ? ChainConfig.fromJson((j['chain'] as Map).cast<String, dynamic>())
           : ChainConfig(),
       customRules: parseList(j['customRules'], CustomRule.fromJson),
+      deletedNodeKeys: {
+        for (final e in ((j['deletedNodeKeys'] as Map?) ?? const {}).entries)
+          '${e.key}': (e.value as num?)?.toInt() ?? 0,
+      },
+      deletedSubUrls: {
+        for (final e in ((j['deletedSubUrls'] as Map?) ?? const {}).entries)
+          '${e.key}': (e.value as num?)?.toInt() ?? 0,
+      },
+      syncUpdatedAtMs: (j['syncUpdatedAtMs'] as num?)?.toInt() ?? 0,
     );
   }
 

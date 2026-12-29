@@ -1,0 +1,1 @@
+v0.7.0 Account login & node sync: register with email verification, sync nodes/subscriptions/settings across devices with zero-knowledge encryption (server stores ciphertext only), mandatory recovery code, encrypted .cnm13bak backup export/import. All previous features retained.
