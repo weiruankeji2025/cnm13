@@ -37,4 +37,5 @@ jobs:
           else
             gh release create v0.8.3 out/* --title 'cnm13 v0.8.3 — 同步防丢数据 + 托盘换成熟插件' --notes-file dist/v0.8.3/RELEASE-NOTES.md --latest
           fi
-          gh release view v0.8.3 --json tagName,name,isLatest,url,assets
+        
+          gh release view v0.8.3 --json tagName,name,url,assets
