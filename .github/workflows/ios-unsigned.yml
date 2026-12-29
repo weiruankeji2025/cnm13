@@ -143,6 +143,43 @@ jobs:
           grep -E 'PRODUCT_NAME|PRODUCT_BUNDLE_IDENTIFIER|WRAPPER_EXTENSION' \
             ios/Runner.xcodeproj/project.pbxproj | sort | uniq -c
       - run: flutter pub get
+      # 构建 #5 失败修复：Runner 与 PacketTunnel 因 [CP] Embed Pods
+      # Frameworks 循环依赖。Podfile 只许 Runner 一个 target 挂 pods，
+      # PacketTunnel 不进 Podfile（扩展只用系统框架）；pod install 后
+      # 再跑一遍注入脚本，此时 [CP] 阶段已生成，脚本会把 Embed App
+      # Extensions 排到 [CP] Embed Pods Frameworks 之前并剥掉扩展上
+      # 可能被带入的 [CP] 阶段/反向依赖。flutter build 见 Podfile.lock
+      # 与 Manifest.lock 一致不会重跑 pod install，修复不会被覆盖。
+      - name: Podfile 只挂 Runner + pod install 后修复阶段顺序
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib, re
+          p = pathlib.Path('ios/Podfile')
+          s = p.read_text()
+          print('--- Podfile 原文 ---'); print(s); print('--- 原文结束 ---')
+          # 删除 target 'PacketTunnel' do ... end 整块（平衡 do/end 计数）
+          while True:
+              m = re.search(r"^[ \t]*target\s+['\"]PacketTunnel['\"]\s+do\b.*$", s, re.M)
+              if not m:
+                  break
+              depth, pos = 0, m.start()
+              for line in s[m.start():].splitlines(keepends=True):
+                  depth += len(re.findall(r'\bdo\b', line))
+                  depth -= len(re.findall(r'^\s*end\b', line))
+                  pos += len(line)
+                  if depth <= 0:
+                      break
+              s = s[:m.start()] + s[pos:]
+              print('已删除 Podfile 里的 PacketTunnel target 块')
+          assert 'PacketTunnel' not in s, 'Podfile 仍含 PacketTunnel，扩展不应挂 pods'
+          assert re.search(r"target\s+['\"]Runner['\"]", s), 'Podfile 缺 Runner target'
+          p.write_text(s)
+          print('Podfile 核对通过：只有 Runner 挂 pods')
+          PY
+          (cd ios && pod install)
+          ruby dist/experimental/add_packet_tunnel.rb
       # libbox xcframework：官方 sing-box 无预编译 xcframework 发布资产，
       # CI 不下载假核心；CoreEngine 占位会明确报错「核心尚未嵌入」。
       # 正式版在 macOS 本地 make lib_ios 构建后嵌入 PacketTunnel target。
