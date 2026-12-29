@@ -1,0 +1,51 @@
+name: release-v0.2.2
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cnm13-windows-zip
+          path: dist
+          run-id: 52450545196
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: cnm13-android-apk
+          path: dist
+          run-id: 52450545196
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Create or update Release v0.2.2
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -e
+          ls -lh dist
+          cat > /tmp/notes.md <<'EOF'
+          # cnm13 v0.2.2
+          威软科技多核心代理客户端，核心 sing-box v1.14.12（GPL-3.0，保留署名）。
+          ## 本版变化
+          - 删除示例节点与假延迟：不再内置示例节点，首次打开为空状态，引导导入订阅。
+          - 添加节点链接真实解析；导入框智能识别 vmess 等节点链接、裸 base64 与多行内容。
+          - Windows：内置 sing-box.exe 子进程，连接按钮真实启停核心；配置先校验、启动后等 Clash API 就绪才报已连接，失败弹窗显示原因与核心日志。
+          - Android：libbox + VpnService 接入，连接走系统 VPN 授权。
+          - 订阅导入真实拉取解析，节点列表替换示例节点；流量卡改为核心 Clash API 实时统计；测延迟真实 TCP。
+          ## 下载
+          Windows cnm13-windows-x64.zip（含 sing-box.exe）优先发布；Android app-release.apk 构建完成后补齐附件，如本页暂无 APK 请稍后刷新。iOS/鸿蒙待开发者账号无包。不卖节点不内置订阅。GPL-3.0。
+          EOF
+          FILES="dist/cnm13-windows-x64.zip"
+          if [ -f dist/app-release.apk ]; then FILES="$FILES dist/app-release.apk"; fi
+          echo "files: $FILES"
+          if gh release view v0.2.2 >/dev/null 2>&1; then
+            gh release upload v0.2.2 $FILES --clobber
+            gh release edit v0.2.2 --title "cnm13 v0.2.2" --notes-file /tmp/notes.md --latest
+          else
+            gh release create v0.2.2 $FILES --title "cnm13 v0.2.2" --notes-file /tmp/notes.md --latest
+          fi
+          gh release view v0.2.2 --json url,tagName,isLatest,assets
