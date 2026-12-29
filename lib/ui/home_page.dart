@@ -631,9 +631,9 @@ class _HomePageState extends State<HomePage> {
       runSpacing: 10,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        const Text(
+        Text(
           _hasRealNodes ? '节点 · 订阅共 ${_nodes.length} 个' : '节点 · 示例（导入订阅后替换）',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
         ),
         OutlinedButton(
           onPressed: () async {
