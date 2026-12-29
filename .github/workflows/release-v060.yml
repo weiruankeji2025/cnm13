@@ -1,0 +1,52 @@
+name: release-v060
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      BUILD_RUN_ID: "52511088504"
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download build artifacts
+        run: |
+          set -e
+          mkdir -p artifacts release-assets
+          gh run download "$BUILD_RUN_ID" --dir artifacts
+          find artifacts -type f -exec ls -lh {} \;
+      - name: Prepare release assets
+        run: |
+          set -e
+          cp artifacts/cnm13-windows-zip/*.zip release-assets/cnm13-windows-v0.6.0.zip
+          cp artifacts/cnm13-android-arm64-v8a-apk/*.apk release-assets/cnm13-v0.6.0-android-arm64-v8a.apk
+          cp artifacts/cnm13-android-armeabi-v7a-apk/*.apk release-assets/cnm13-v0.6.0-android-armeabi-v7a.apk
+          cp artifacts/cnm13-android-x86_64-apk/*.apk release-assets/cnm13-v0.6.0-android-x86_64.apk
+          ls -lh release-assets/
+          test -f dist/v0.6.0/RELEASE-NOTES.md
+      - name: Publish v0.6.0 release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.6.0
+          name: cnm13 v0.6.0
+          body_path: dist/v0.6.0/RELEASE-NOTES.md
+          make_latest: "true"
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/cnm13-windows-v0.6.0.zip
+            release-assets/cnm13-v0.6.0-android-arm64-v8a.apk
+            release-assets/cnm13-v0.6.0-android-armeabi-v7a.apk
+            release-assets/cnm13-v0.6.0-android-x86_64.apk
+      - name: Remove this workflow
+        run: |
+          rm -rf artifacts release-assets
+          rm -f .github/workflows/release-v060.yml
+      - uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: "ci: remove release-v060 workflow after publishing"
