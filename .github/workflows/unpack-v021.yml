@@ -14,12 +14,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
-          ls -la
           test -f cnm13-source-v0.2.1.zip
           rm -rf /tmp/src && mkdir -p /tmp/src
           unzip -q cnm13-source-v0.2.1.zip -d /tmp/src
           find /tmp/src -maxdepth 2 | head -n 100
-          PUBSPEC=$(find /tmp/src -maxdepth 3 -name pubspec.yaml | head -n 1)
+          PUBSPEC=$(find /tmp/src -maxdepth 2 -name pubspec.yaml | head -n 1)
           test -n "$PUBSPEC"
           ROOT=$(dirname "$PUBSPEC")
           echo "source root: $ROOT"
