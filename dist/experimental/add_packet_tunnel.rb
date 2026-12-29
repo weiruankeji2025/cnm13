@@ -21,6 +21,14 @@
 #   保存后逐个打印 real_path 并断言存在，路径再错 CI 日志直接可见。
 require 'xcodeproj'
 
+# 构建 #9 失败修复：PBXSourcesBuildPhase/PBXFrameworksBuildPhase/
+# PBXResourcesBuildPhase 等阶段类在 xcodeproj 里没有 name 属性
+# （只有 ShellScript/CopyFiles 阶段有），对全部 build_phases 直接
+# 调 p.name 会 NoMethodError。统一走守卫，无 name 的阶段返回空串。
+def phase_name(phase)
+  phase.respond_to?(:name) ? phase.name.to_s : ''
+end
+
 project_path = 'ios/Runner.xcodeproj'
 abort "找不到 #{project_path}，先 flutter create --platforms=ios" unless File.exist?(project_path)
 project = Xcodeproj::Project.open(project_path)
@@ -179,10 +187,10 @@ ext.dependencies.dup.each do |d|
   puts '已移除 PacketTunnel -> Runner 的反向依赖'
 end
 ext.shell_script_build_phases.dup.each do |p|
-  next unless p.name.to_s.start_with?('[CP]')
+  next unless phase_name(p).start_with?('[CP]')
 
   p.remove_from_project
-  puts "已移除 PacketTunnel 上的 CocoaPods 阶段: #{p.name}"
+  puts "已移除 PacketTunnel 上的 CocoaPods 阶段: #{phase_name(p)}"
 end
 ext.frameworks_build_phase.files.dup.each do |bf|
   ref_name = bf.file_ref ? (bf.file_ref.path || bf.file_ref.name).to_s : ''
@@ -194,7 +202,7 @@ end
 
 # Embed App Extensions：复用已有阶段，同一 appex 只留一条拷贝指令，
 # 重复条目正是 "Multiple commands produce" 的另一常见来源
-embed = runner.copy_files_build_phases.find { |p| p.name == 'Embed App Extensions' }
+embed = runner.copy_files_build_phases.find { |p| phase_name(p) == 'Embed App Extensions' }
 embed ||= runner.new_copy_files_build_phase('Embed App Extensions')
 embed.symbol_dst_subfolder_spec = :plug_ins
 embed.dst_path = ''
@@ -213,13 +221,13 @@ phases = runner.build_phases.to_a
 phases.delete(embed)
 resources = runner.resources_build_phase
 anchor = resources ? phases.index(resources) : nil
-cp_idx = phases.index { |p| p.name.to_s.include?('[CP] Embed Pods Frameworks') }
+cp_idx = phases.index { |p| phase_name(p).include?('[CP] Embed Pods Frameworks') }
 insert_at = anchor ? anchor + 1 : (cp_idx || phases.length)
 insert_at = [insert_at, cp_idx].min if cp_idx
 runner.build_phases.clear
 phases.insert(insert_at, embed)
 phases.each { |p| runner.build_phases << p }
-puts "Runner 构建阶段顺序: #{runner.build_phases.map { |p| p.name || p.class.name.split('::').last }.join(' -> ')}"
+puts "Runner 构建阶段顺序: #{runner.build_phases.map { |p| phase_name(p).empty? ? p.class.name.split('::').last : phase_name(p) }.join(' -> ')}"
 
 project.save
 
@@ -242,7 +250,7 @@ end
   end
 end
 abort 'PacketTunnel 仍依赖 Runner，循环依赖未除' if ext.dependencies.any? { |d| d.target == runner }
-cp_on_ext = ext.shell_script_build_phases.select { |p| p.name.to_s.start_with?('[CP]') }
-abort "PacketTunnel 仍挂 CocoaPods 阶段: #{cp_on_ext.map(&:name).join(', ')}" unless cp_on_ext.empty?
+cp_on_ext = ext.shell_script_build_phases.select { |p| phase_name(p).start_with?('[CP]') }
+abort "PacketTunnel 仍挂 CocoaPods 阶段: #{cp_on_ext.map { |p| phase_name(p) }.join(', ')}" unless cp_on_ext.empty?
 puts "Embed App Extensions 拷贝条目: #{embed.files.count { |f| f.file_ref == appex }}（应为 1）"
 puts 'PacketTunnel target 注入完成，产物 PacketTunnel.appex'

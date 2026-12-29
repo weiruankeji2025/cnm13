@@ -233,7 +233,7 @@ class RealCoreBridge implements CoreBridge {
   /// 订阅拉取等普通请求。
   HttpClient get _httpClient => _httpClientInstance ??= HttpClient()
     ..connectionTimeout = const Duration(seconds: 15)
-    ..userAgent = 'cnm13/0.8.4';
+    ..userAgent = 'cnm13/0.8.5';
 
   // /traffic 流式累计（见 traffic()）。
   StreamSubscription<String>? _trafficSub;
@@ -700,8 +700,17 @@ class RealCoreBridge implements CoreBridge {
     if (core.classifyImportInput(url) == core.ImportKind.subscriptionUrl &&
         uri != null) {
       try {
-        final req = await _httpClient.getUrl(uri);
-        final resp = await req.close();
+        // 很多订阅面板按 UA 分发格式/拦截无 UA 请求：带浏览器式 UA，
+        // 并加超时，拉不到明确报错而不是一直转圈。
+        final req = await _httpClient.getUrl(uri).timeout(
+              const Duration(seconds: 20),
+              onTimeout: () => throw CoreException('订阅拉取超时（20 秒），检查网络/链接'),
+            );
+        req.headers.set('User-Agent',
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) cnm13/0.8.5');
+        req.headers.set('Accept', '*/*');
+        final resp = await req.close().timeout(const Duration(seconds: 20),
+            onTimeout: () => throw CoreException('订阅拉取超时（20 秒），检查网络/链接'));
         body = await resp.transform(utf8.decoder).join();
         if (resp.statusCode != 200) {
           throw CoreException('订阅拉取失败：HTTP ${resp.statusCode}');

@@ -1,0 +1,1 @@
+v0.8.5 Audit fixes: tray click callbacks fixed (plugin event names + absolute icon path); relaunching wakes existing window; file import/export; visible sync status and sync log; memory trimmed when hidden to tray.

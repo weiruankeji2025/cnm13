@@ -17,6 +17,10 @@ Future<void> main() async {
     exit(0);
   }
   WidgetsFlutterBinding.ensureInitialized();
+  // 内存：图片缓存封顶（默认 100MB，logo 是 1024px 大图，
+  // 解码缓存不封顶是内存虚高来源之一）。
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 16 << 20;
+  PaintingBinding.instance.imageCache.maximumSize = 64;
   // window_manager（托盘版窗口显隐/关窗拦截）须在 runApp 前初始化；
   // 失败不阻塞启动，托盘不可用时关窗走正常退出。
   if (Platform.isWindows) {

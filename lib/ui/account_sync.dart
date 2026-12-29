@@ -55,6 +55,37 @@ class AccountSyncController extends ChangeNotifier {
   String? lastError;
   Timer? _debounce;
 
+  /// 同步日志（最近 50 条，落盘 sync-log.txt 可查）。
+  final List<String> syncLog = [];
+
+  void _log(String msg) {
+    final t = DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    final line =
+        '${t.month}/${t.day} ${two(t.hour)}:${two(t.minute)}:${two(t.second)} $msg';
+    syncLog.add(line);
+    if (syncLog.length > 50) syncLog.removeRange(0, syncLog.length - 50);
+    try {
+      final dir = File(accountFilePath).parent;
+      dir.createSync(recursive: true);
+      File('${dir.path}${Platform.pathSeparator}cnm13-sync-log.txt')
+          .writeAsStringSync('$line\n', mode: FileMode.append);
+    } catch (_) {}
+  }
+
+  /// 一句话同步状态（主页/个人中心/设置共用，用户一眼看清）。
+  String get statusText {
+    final acc = account;
+    if (acc == null) return '未登录，节点只存本机';
+    if (syncing) return '正在同步到云端…';
+    if (lastError != null) return '同步失败：$lastError';
+    if (acc.dirty) return '有本地变更，待同步到云端';
+    if (acc.lastSyncMs == null) return '已登录，尚未同步';
+    final t = DateTime.fromMillisecondsSinceEpoch(acc.lastSyncMs!);
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '已同步到云端 ${t.month}/${t.day} ${two(t.hour)}:${two(t.minute)}';
+  }
+
   bool get loggedIn => account != null;
 
   void refresh() => notifyListeners();
@@ -91,10 +122,13 @@ class AccountSyncController extends ChangeNotifier {
   /// 本地数据变更：标记 dirty，防抖 5 秒后自动同步（离线时留队列）。
   void markDirty() {
     if (account == null) return;
+    final wasClean = !account!.dirty;
     account!.dirty = true;
     unawaited(_saveAccount());
+    if (wasClean) _log('本地变更，待同步');
+    notifyListeners(); // 界面立刻显示「待同步」，不再无声无息
     _debounce?.cancel();
-    _debounce = Timer(const Duration(seconds: 5), () {
+    _debounce = Timer(const Duration(seconds: 2), () {
       unawaited(syncNow(silent: true));
     });
   }
@@ -179,8 +213,10 @@ class AccountSyncController extends ChangeNotifier {
     final acc = account;
     if (acc == null || syncing) return;
     await _backupBeforeSync();
+    final wasDirty = acc.dirty;
     syncing = true;
     lastError = null;
+    _log('开始同步（本地 ${state.nodes.length} 个节点）');
     notifyListeners();
     try {
       final report = await core.performSync(
@@ -190,20 +226,26 @@ class AccountSyncController extends ChangeNotifier {
       );
       await _saveAccount();
       onMerged();
-      if (!silent) showMessage('同步完成：$report');
+      _log('同步成功：$report');
+      // 自动同步也要有可见反馈：加了节点到底同步没，一眼确认。
+      if (!silent || wasDirty) {
+        showMessage('已同步到云端（${state.nodes.length} 个节点）');
+      }
     } on core.SyncApiException catch (e) {
       lastError = e.message;
+      _log('同步失败：${e.message}');
       if (e.isUnauthorized) {
         // token 过期/被吊销：清本地会话，要求重新登录，本地数据不动。
         account = null;
         await _saveAccount();
         if (!silent) showMessage('登录已过期，请重新登录后同步');
-      } else if (!silent) {
+      } else {
         showMessage('同步失败：${e.message}（本地数据不受影响，联网后自动重试）');
       }
     } catch (e) {
       lastError = '$e';
-      if (!silent) showMessage('同步失败：$e');
+      _log('同步失败：$e');
+      showMessage('同步失败：$e');
     } finally {
       syncing = false;
       notifyListeners();
@@ -265,10 +307,7 @@ class AccountSyncCard extends StatelessWidget {
                   acc == null
                       ? '登录后节点/订阅/设置加密同步到云端，多设备共用。'
                           '零知识加密：服务器只存密文，我们也看不到你的节点。'
-                      : '已登录 ${acc.email}\n'
-                          '${acc.lastSyncMs == null ? '尚未同步' : '最近同步 ${_fmtTime(acc.lastSyncMs!)}'}'
-                          '${acc.dirty ? ' · 有待同步的本地变更' : ''}'
-                          '${controller.lastError != null ? '\n上次同步失败：${controller.lastError}' : ''}',
+                      : '已登录 ${acc.email}\n${controller.statusText}',
                   style: const TextStyle(fontSize: 12, height: 1.5),
                 ),
                 const SizedBox(height: 12),
@@ -318,6 +357,34 @@ class AccountSyncCard extends StatelessWidget {
                     label: const Text('个人中心：删减节点 / 管理订阅'),
                   ),
                 ],
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    icon: const Icon(Icons.receipt_long_outlined, size: 18),
+                    label: const Text('查看同步日志'),
+                    onPressed: () => showDialog<void>(
+                      context: context,
+                      builder: (_) => AlertDialog(
+                        title: const Text('同步日志'),
+                        content: SizedBox(
+                          width: 420,
+                          child: SelectableText(
+                            controller.syncLog.isEmpty
+                                ? '暂无记录（登录/变更/同步后这里会有）'
+                                : controller.syncLog.reversed.join('\n'),
+                            style: const TextStyle(fontSize: 12, height: 1.6),
+                          ),
+                        ),
+                        actions: [
+                          FilledButton(
+                            onPressed: () => Navigator.of(context).pop(),
+                            child: const Text('关闭'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
                 const SizedBox(height: 8),
                 Row(
                   children: [
@@ -364,11 +431,6 @@ class AccountSyncCard extends StatelessWidget {
     );
   }
 
-  String _fmtTime(int ms) {
-    final t = DateTime.fromMillisecondsSinceEpoch(ms);
-    String two(int v) => v.toString().padLeft(2, '0');
-    return '${t.month}月${t.day}日 ${two(t.hour)}:${two(t.minute)}';
-  }
 
   Future<void> _busy(
       BuildContext context, String label, Future<void> Function() task) async {

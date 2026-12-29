@@ -4,6 +4,9 @@ import 'dart:ui' show AppExitResponse;
 
 import 'package:cnm13_core/cnm13_core.dart' as core;
 import 'package:flutter/material.dart';
+import 'dart:convert' show utf8;
+
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
@@ -251,6 +254,8 @@ class _HomePageState extends State<HomePage> {
       },
     );
     _tray = tray;
+    // 第二进程双击 exe 唤醒：走托盘 showWindow（含状态同步）。
+    WindowsSingleInstance.setWakeCallback(tray.showWindow);
     final spec = core.HotkeySpec.tryParse(_state.settings.hotkeySpec) ??
         core.HotkeySpec.defaultSpec;
     await tray.start(
@@ -376,7 +381,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _checkUpdate({bool silent = false}) async {
-    final result = await _bridge.checkUpdate('0.8.4');
+    final result = await _bridge.checkUpdate('0.8.5');
     if (!mounted) return;
     if (result == null) {
       if (!silent) _showMessage('已是最新版（或检查更新失败，网络不通时稍后再试）');
@@ -797,7 +802,7 @@ class _HomePageState extends State<HomePage> {
               titleSpacing: 16,
               title: Row(
                 children: [
-                  Image.asset('assets/logo.png', width: 32, height: 32),
+                  Image.asset('assets/logo.png', width: 32, height: 32, cacheWidth: 96),
                   const SizedBox(width: 10),
                   const Text(
                     'cnm13',
@@ -867,7 +872,7 @@ class _HomePageState extends State<HomePage> {
         child: Column(
           children: [
             const SizedBox(height: 22),
-            Image.asset('assets/logo.png', width: 46, height: 46),
+            Image.asset('assets/logo.png', width: 46, height: 46, cacheWidth: 138),
             const SizedBox(height: 6),
             Text(
               'cnm13',
@@ -931,9 +936,25 @@ class _HomePageState extends State<HomePage> {
               ),
             ),
             Padding(
+              padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
+              child: AnimatedBuilder(
+                animation: _accountSync,
+                builder: (_, __) => Text(
+                  _accountSync.statusText,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      fontSize: 10,
+                      height: 1.4,
+                      color: _accountSync.lastError != null
+                          ? Colors.red
+                          : scheme.onSurfaceVariant),
+                ),
+              ),
+            ),
+            Padding(
               padding: const EdgeInsets.fromLTRB(8, 8, 8, 16),
               child: Text(
-                'sing-box v1.14.12\nXray v26.12.22\ncnm13 v0.8.4',
+                'sing-box v1.14.12\nXray v26.12.22\ncnm13 v0.8.5',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant),
               ),
@@ -1443,6 +1464,14 @@ class _HomePageState extends State<HomePage> {
               onPressed: _importFromClipboard,
               child: const Text('剪贴板导入'),
             ),
+            OutlinedButton(
+              onPressed: _importFromFile,
+              child: const Text('文件导入'),
+            ),
+            OutlinedButton(
+              onPressed: _nodes.isEmpty ? null : _exportToFile,
+              child: const Text('导出到文件'),
+            ),
             FilledButton(onPressed: _addNode, child: const Text('+ 添加节点')),
             OutlinedButton(
               onPressed: _addNodeManually,
@@ -1610,6 +1639,73 @@ class _HomePageState extends State<HomePage> {
     await Clipboard.setData(ClipboardData(text: text));
     _showMessage(
         '已复制 ${targets.length - skipped} 条节点链接到剪贴板${skipped > 0 ? '（$skipped 个 WireGuard 无分享链接格式已跳过）' : ''}');
+  }
+
+  /// 文件导入：选 .txt/.json/.yaml 等文本文件，内容走智能识别
+  /// （订阅链接/节点链接/多行/base64/备份 JSON 都认）。
+  Future<void> _importFromFile() async {
+    try {
+      final file = await openFile(acceptedTypeGroups: const [
+        XTypeGroup(
+            label: '节点/订阅/备份文件',
+            extensions: ['txt', 'json', 'yaml', 'yml', 'cnm13bak']),
+      ]);
+      if (file == null || !mounted) return;
+      final text = (await file.readAsString()).trim();
+      if (text.isEmpty) {
+        _showMessage('文件是空的');
+        return;
+      }
+      // 备份 JSON 直接恢复配置，其余走节点导入。
+      if (text.startsWith('{') && text.contains('"nodes"')) {
+        final restored = core.AppState.importBackup(text);
+        setState(() {
+          _state.nodes = restored.nodes;
+          _state.subscriptions = restored.subscriptions;
+          _state.customNodeNames = restored.customNodeNames;
+          _nodes =
+              _withDisplayNames(_state.nodes.map(NodeItem.fromCore).toList());
+          _selectedNodeIndex = 0;
+        });
+        _syncSelectionToState();
+        _persist();
+        _showMessage('已从文件恢复备份，共 ${_nodes.length} 个节点');
+        return;
+      }
+      if (core.classifyImportInput(text) == core.ImportKind.unknown) {
+        _showMessage('文件内容识别不了。${core.supportedImportFormats}');
+        return;
+      }
+      await _importText(text);
+    } catch (e) {
+      if (mounted) _showMessage('文件导入失败：$e');
+    }
+  }
+
+  /// 导出到文件：全部节点分享链接存 .txt（可再导入/发给其他设备）。
+  Future<void> _exportToFile() async {
+    final (text, skipped) =
+        core.exportShareLinks(_coreNodes, displayName: _state.displayName);
+    if (text.isEmpty) {
+      _showMessage('没有可导出的节点链接');
+      return;
+    }
+    try {
+      final location = await getSaveLocation(
+        acceptedTypeGroups: const [
+          XTypeGroup(label: '节点链接', extensions: ['txt']),
+        ],
+        suggestedName: 'cnm13-nodes.txt',
+      );
+      if (location == null || !mounted) return;
+      final file = XFile.fromData(utf8.encode(text),
+          name: 'cnm13-nodes.txt', mimeType: 'text/plain');
+      await file.saveTo(location.path);
+      _showMessage(
+          '已导出 ${_coreNodes.length - skipped} 条节点链接到 ${location.path}');
+    } catch (e) {
+      if (mounted) _showMessage('导出文件失败：$e');
+    }
   }
 
   Future<void> _deleteCheckedNodes() async {
@@ -3387,7 +3483,7 @@ class _HomePageState extends State<HomePage> {
               }),
               ListTile(
                 title: const Text('立即检查更新'),
-                subtitle: const Text('当前 v0.8.4'),
+                subtitle: const Text('当前 v0.8.5'),
                 trailing: const Icon(Icons.system_update_outlined),
                 onTap: () => _checkUpdate(),
               ),
@@ -3497,7 +3593,7 @@ class _HomePageState extends State<HomePage> {
               ),
               const SizedBox(height: 8),
               Text(
-                'cnm13 v0.8.4 · 威软科技多核心代理客户端\n'
+                'cnm13 v0.8.5 · 威软科技多核心代理客户端\n'
                 '核心 sing-box（GPL-3.0）+ Xray-core（MPL-2.0，Windows）\n'
                 '不内置节点、不卖节点，请自备订阅或节点链接。',
                 style: TextStyle(
@@ -3923,7 +4019,7 @@ class _PlaceholderPage extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Image.asset('assets/logo.png', width: 64, height: 64),
+            Image.asset('assets/logo.png', width: 64, height: 64, cacheWidth: 192),
             const SizedBox(height: 16),
             Text(
               title,

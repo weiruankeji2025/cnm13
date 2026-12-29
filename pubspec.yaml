@@ -1,7 +1,7 @@
 name: cnm13
 description: "cnm13 — 威软科技多核心代理客户端"
 publish_to: "none"
-version: 0.8.4+16
+version: 0.8.5+17
 
 environment:
   sdk: ^3.5.0
@@ -19,6 +19,8 @@ dependencies:
     path: packages/cnm13_core
   # 节点二维码分享（v0.4.0）。
   qr_flutter: ^4.1.0
+  # 文件导入/导出（v0.8.5，官方插件，Windows/Android 均支持）。
+  file_selector: ^1.0.3
   # Windows 托盘/窗口（v0.8.3）：手写 FFI 托盘真机三轮仍点不开，
   # 改用成熟插件。锁定经典版（新版 tray_manager 0.9+ 依赖
   # nativeapi 且要求 Flutter 3.50/Dart 3.14），勿擅自升级大版本。

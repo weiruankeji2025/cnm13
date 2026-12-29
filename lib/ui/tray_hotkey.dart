@@ -52,6 +52,29 @@ void trayDiagnosticLog(String message) {
 /// 其主窗口恢复前台后本进程退出。互斥体句柄保持到进程结束。
 abstract final class WindowsSingleInstance {
   static Pointer<Void> _mutex = nullptr;
+  static Pointer<Void> _wakeEvent = nullptr;
+  static void Function()? _onWake;
+  static bool _listenerStarted = false;
+
+  /// 首个实例注册唤醒回调（托盘 showWindow）；第二进程 SetEvent 后
+  /// 本进程等待 isolate 收到并回调，窗口恢复前台。
+  static void setWakeCallback(void Function() cb) => _onWake = cb;
+
+  static void _startWakeListener() {
+    if (_listenerStarted || _wakeEvent == nullptr) return;
+    _listenerStarted = true;
+    final port = ReceivePort();
+    port.listen((_) {
+      trayDiagnosticLog('single-instance: 收到第二进程唤醒信号');
+      final cb = _onWake;
+      if (cb != null) {
+        cb();
+      }
+    });
+    Isolate.spawn(_wakeWaitEntry,
+        {'sendPort': port.sendPort, 'event': _wakeEvent.address},
+        debugName: 'cnm13-wake');
+  }
 
   /// 返回 true 表示本进程是首个实例，继续正常启动；
   /// false 表示已有实例且已尝试唤醒其窗口，调用方应退出。
@@ -76,9 +99,42 @@ abstract final class WindowsSingleInstance {
         return true;
       }
       if (error != 183) {
-        // ERROR_ALREADY_EXISTS=183
-        trayDiagnosticLog('single-instance: 首个实例');
+        // ERROR_ALREADY_EXISTS=183。首个实例建命名事件，
+        // 第二进程靠 SetEvent 唤醒（不依赖找窗口/标题匹配，
+        // 窗口藏托盘、改标题、管理员权限差异下都可靠）。
+        final createEvent = kernel32.lookupFunction<
+            Pointer<Void> Function(
+                Pointer<Void>, Int32, Int32, Pointer<Uint16>),
+            Pointer<Void> Function(Pointer<Void>, int, int,
+                Pointer<Uint16>)>('CreateEventW');
+        final evName = _utf16(r'Local\cnm13-wake-event');
+        _wakeEvent =
+            createEvent(nullptr, 0, 0, evName.ptr.cast<Uint16>());
+        evName.free();
+        trayDiagnosticLog(
+            'single-instance: 首个实例 wakeEvent=${_wakeEvent != nullptr}');
+        _startWakeListener();
         return true;
+      }
+      // 已有实例：先 SetEvent 唤醒（主路径），再 FindWindow 兜底。
+      var woke = false;
+      try {
+        final openEvent = kernel32.lookupFunction<
+            Pointer<Void> Function(Uint32, Int32, Pointer<Uint16>),
+            Pointer<Void> Function(
+                int, int, Pointer<Uint16>)>('OpenEventW');
+        final setEvent = kernel32.lookupFunction<
+            Int32 Function(Pointer<Void>),
+            int Function(Pointer<Void>)>('SetEvent');
+        final evName = _utf16(r'Local\cnm13-wake-event');
+        final ev = openEvent(0x0002, 0, evName.ptr.cast<Uint16>());
+        evName.free();
+        if (ev != nullptr) {
+          woke = setEvent(ev) != 0;
+          trayDiagnosticLog('single-instance: SetEvent 唤醒=$woke');
+        }
+      } catch (e) {
+        trayDiagnosticLog('single-instance: SetEvent 异常 $e');
       }
       trayDiagnosticLog('single-instance: 已有实例，尝试唤醒其主窗口');
       final findWindow = user32.lookupFunction<
@@ -112,10 +168,30 @@ abstract final class WindowsSingleInstance {
         // SW_RESTORE=9 / SW_SHOW=5
         showWindow(hwnd, isIconic(hwnd) != 0 ? 9 : 5);
         setForegroundWindow(hwnd);
+        woke = true;
         trayDiagnosticLog(
             'single-instance: 已唤醒 hwnd=0x${hwnd.address.toRadixString(16)}');
       } else {
         trayDiagnosticLog('single-instance: 未找到已有主窗口');
+      }
+      if (!woke) {
+        // 唤醒全失败也不能像闪退：弹窗明示，用户知道去托盘找。
+        try {
+          final messageBox = user32.lookupFunction<
+              Int32 Function(
+                  Pointer<Void>, Pointer<Uint16>, Pointer<Uint16>, Uint32),
+              int Function(Pointer<Void>, Pointer<Uint16>, Pointer<Uint16>,
+                  int)>('MessageBoxW');
+          final text = _utf16(
+              'cnm13 已经在运行，但没能把窗口唤到前台。\n'
+              '请点任务栏右下角托盘里的 cnm13 图标打开；'
+              '找不到就先在任务管理器结束 cnm13 再重新打开。');
+          final caption = _utf16('cnm13 已在运行');
+          messageBox(nullptr, text.ptr.cast<Uint16>(),
+              caption.ptr.cast<Uint16>(), 0x40);
+          text.free();
+          caption.free();
+        } catch (_) {}
       }
       return false;
     } catch (e) {
@@ -152,6 +228,9 @@ class WindowsTrayHotkey with TrayListener, WindowListener {
 
   bool _ready = false;
   bool get ready => _ready;
+
+  /// 托盘初始化失败原因（界面明示，绝不静默）。
+  String? lastError;
 
   /// 启动时热键是否注册成功（冲突时 false，托盘本身仍可用）。
   bool hotkeyOk = false;
@@ -190,9 +269,22 @@ class WindowsTrayHotkey with TrayListener, WindowListener {
     try {
       await windowManager.ensureInitialized();
       trayManager.addListener(this);
-      // 图标走打包进 flutter_assets 的 assets/logo.ico，
-      // tray_manager 按 exe 目录拼 data/flutter_assets 路径。
-      await trayManager.setIcon('assets/logo.ico');
+      // tray_manager 原生 LoadImage 按相对路径找文件（相对 CWD，
+      // 不是 exe 目录）：必须传绝对路径。图标在
+      // <exe目录>/data/flutter_assets/assets/logo.ico。
+      final exeDir = File(Platform.resolvedExecutable).parent.path;
+      final sep = Platform.pathSeparator;
+      final candidates = [
+        '$exeDir${sep}data${sep}flutter_assets${sep}assets${sep}logo.ico',
+        '$exeDir${sep}assets${sep}logo.ico',
+      ];
+      final iconPath =
+          candidates.where((p) => File(p).existsSync()).firstOrNull;
+      if (iconPath == null) {
+        throw StateError('托盘图标文件不存在（已查 ${candidates.join('、')}）');
+      }
+      trayDiagnosticLog('tray: icon=$iconPath');
+      await trayManager.setIcon(iconPath);
       await trayManager.setToolTip(_tooltip);
       await _refreshMenu();
       windowManager.addListener(this);
@@ -202,8 +294,9 @@ class WindowsTrayHotkey with TrayListener, WindowListener {
       _ready = true;
       trayDiagnosticLog('tray: plugin init ok');
     } catch (e) {
+      lastError = '$e';
       trayDiagnosticLog('tray: plugin init failed $e');
-      onError('托盘初始化失败：$e（关窗将直接退出）');
+      onError('托盘初始化失败：$e（关窗将直接退出，不会藏窗口）');
       return false;
     }
     // 热键独立启动，失败不影响托盘。
@@ -264,14 +357,18 @@ class WindowsTrayHotkey with TrayListener, WindowListener {
 
   // ---- TrayListener ----
 
+  // tray_manager 0.5.3 Windows 原生在 WM_LBUTTONUP 时发的事件名是
+  // onTrayIconMouseDown、右键 onTrayIconRightMouseDown（名字带 Down
+  // 但实际是松开时触发）。v0.8.3 误监听 MouseUp/RightMouseUp，
+  // Windows 上永远不触发——托盘点不动的根因。
   @override
-  void onTrayIconMouseUp() {
+  void onTrayIconMouseDown() {
     trayDiagnosticLog('tray: left click, show window');
     showWindow();
   }
 
   @override
-  void onTrayIconRightMouseUp() {
+  void onTrayIconRightMouseDown() {
     trayDiagnosticLog('tray: right click, popup menu');
     unawaited(_refreshMenu().then((_) => trayManager.popUpContextMenu()));
   }
@@ -314,6 +411,7 @@ class WindowsTrayHotkey with TrayListener, WindowListener {
     _windowVisible = true;
     unawaited(() async {
       try {
+        await windowManager.restore();
         await windowManager.show();
         await windowManager.focus();
       } catch (e) {
@@ -331,6 +429,7 @@ class WindowsTrayHotkey with TrayListener, WindowListener {
     unawaited(() async {
       try {
         await windowManager.hide();
+        trimWorkingSet();
       } catch (e) {
         trayDiagnosticLog('tray: hide failed $e');
       }
@@ -664,5 +763,39 @@ void _hotkeyIsolateEntry(Map<String, dynamic> config) {
     }
     className.free();
     windowTitle.free();
+  }
+}
+
+
+/// 藏到托盘后把工作集还给系统（任务管理器内存数字明显下降；
+/// 窗口恢复时按需重新载入，不丢数据）。
+void trimWorkingSet() {
+  if (!Platform.isWindows) return;
+  try {
+    final psapi = DynamicLibrary.open('psapi.dll');
+    final kernel32 = DynamicLibrary.open('kernel32.dll');
+    final getCurrentProcess = kernel32.lookupFunction<
+        Pointer<Void> Function(), Pointer<Void> Function()>(
+        'GetCurrentProcess');
+    final emptyWorkingSet = psapi.lookupFunction<
+        Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>(
+        'EmptyWorkingSet');
+    emptyWorkingSet(getCurrentProcess());
+  } catch (_) {}
+}
+
+/// 等待第二进程 SetEvent 的 isolate（WaitForSingleObject 阻塞等待，
+/// 零轮询零 CPU；事件为自动重置，每次唤醒消费一次）。
+void _wakeWaitEntry(Map<String, dynamic> config) {
+  final send = config['sendPort'] as SendPort;
+  final event = Pointer<Void>.fromAddress(config['event'] as int);
+  final kernel32 = DynamicLibrary.open('kernel32.dll');
+  final wait = kernel32.lookupFunction<
+      Uint32 Function(Pointer<Void>, Uint32),
+      int Function(Pointer<Void>, int)>('WaitForSingleObject');
+  while (true) {
+    final r = wait(event, 0xFFFFFFFF); // INFINITE
+    if (r != 0) break; // WAIT_OBJECT_0=0，其余异常退出等待
+    send.send('wake');
   }
 }
