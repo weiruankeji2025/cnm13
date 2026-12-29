@@ -1,0 +1,48 @@
+name: release-v0.3.1
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Publish release v0.3.1
+        run: |
+          set -e
+          RUN=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build.yml --branch main --status success --limit 1 --json databaseId -q '.[0].databaseId')
+          echo "build run=$RUN"
+          mkdir -p dist
+          gh run download "$RUN" --repo "$GITHUB_REPOSITORY" -n cnm13-windows-zip -D dist
+          gh run download "$RUN" --repo "$GITHUB_REPOSITORY" -n cnm13-android-arm64-v8a -D dist
+          gh run download "$RUN" --repo "$GITHUB_REPOSITORY" -n cnm13-android-armeabi-v7a -D dist
+          gh run download "$RUN" --repo "$GITHUB_REPOSITORY" -n cnm13-android-x86_64 -D dist
+          ls -lh dist
+          cat > notes.md <<'EOF'
+          ## cnm13 v0.3.1 — 性能优化
+
+          ### 性能优化（v0.3.1）
+          - DNS 分流：国内域名本地解析，国外走代理；prefer_ipv4
+          - 日志等级 warn，减少 I/O 开销
+          - 界面局部刷新、流量流式统计，降低重绘
+          - 测延迟限并发；启用 TFO 与 sniff 嗅探
+
+          ### 合并 v0.3.0 功能
+          - 策略组自动选择 / 手动切换
+          - 链式代理（两跳）
+          - 自定义分流规则
+          - 节点、订阅、主题持久化
+          - 安卓分架构 APK 瘦身
+
+          ### 下载
+          - Windows：cnm13-windows-x64.zip（解压后运行 cnm13.exe）
+          - Android 64 位（绝大多数手机）：cnm13-android-arm64-v8a.apk
+          - Android 32 位老设备：cnm13-android-armeabi-v7a.apk
+          - Android 模拟器 / x86_64：cnm13-android-x86_64.apk
+
+          威软科技制作 https://weiruan.org
+          EOF
+          gh release create v0.3.1 --repo "$GITHUB_REPOSITORY" --target main --latest --title "cnm13 v0.3.1 — 性能优化" --notes-file notes.md dist/cnm13-windows-x64.zip dist/cnm13-android-arm64-v8a.apk dist/cnm13-android-armeabi-v7a.apk dist/cnm13-android-x86_64.apk
