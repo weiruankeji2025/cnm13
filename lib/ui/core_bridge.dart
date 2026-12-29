@@ -1,4 +1,4 @@
-/// UI 与 sing-box 核心之间的真实接口层（v0.2.2）。
+/// UI 与 sing-box 核心之间的真实接口层（v0.2.3）。
 ///
 /// - Windows/Linux/macOS：内置 sing-box 二进制子进程
 ///   （cnm13_core 的 SingBoxProcess），配置校验不过不启动；
@@ -14,6 +14,8 @@ import 'dart:io';
 
 import 'package:cnm13_core/cnm13_core.dart' as core;
 import 'package:flutter/services.dart';
+
+import 'system_proxy.dart';
 
 enum ProxyMode {
   global('全局'),
@@ -80,6 +82,16 @@ class CoreException implements Exception {
 }
 
 abstract interface class CoreBridge {
+  /// 连接后真实状态（系统代理 + 经代理自检结果），界面必须展示，
+  /// 不能只报「已连接」。未连接为 null。
+  String? get connectionStatus;
+
+  /// 自检是否通过（经本地代理真请求外网）。未连接/未测为 null。
+  bool? get selfTestOk;
+
+  /// 启动时恢复上次崩溃遗留的系统代理（指向已死端口时）。
+  Future<void> restoreStaleSystemProxy();
+
   Future<void> connect(NodeItem node);
   Future<void> disconnect();
   Future<void> setProxyMode(ProxyMode mode);
@@ -106,6 +118,27 @@ class RealCoreBridge implements CoreBridge {
   NodeItem? _current;
   core.SingBoxProcess? _process;
   final List<String> _recentLogs = [];
+  String? _connectionStatus;
+  bool? _selfTestOk;
+  WindowsSystemProxy? _systemProxy;
+
+  @override
+  String? get connectionStatus => _connectionStatus;
+
+  @override
+  bool? get selfTestOk => _selfTestOk;
+
+  WindowsSystemProxy get _proxy => _systemProxy ??= WindowsSystemProxy(
+    backupFile: File(
+      '${_configDir().path}${Platform.pathSeparator}system-proxy-backup.json',
+    ),
+    port: _mixedPort,
+  );
+
+  @override
+  Future<void> restoreStaleSystemProxy() async {
+    if (Platform.isWindows) await _proxy.restoreStale();
+  }
 
   bool get _isDesktop =>
       Platform.isWindows || Platform.isLinux || Platform.isMacOS;
@@ -139,16 +172,20 @@ class RealCoreBridge implements CoreBridge {
 
   Map<String, dynamic> _configFor(NodeItem node, {required bool tun}) {
     final n = node.coreNode!;
-    return core.generateSingBoxConfig(
-      [n],
-      n.id,
-      _mode.coreMode,
-      options: core.ConfigOptions(
-        mixedPort: _mixedPort,
-        tun: tun,
-        clashApiPort: _clashPort,
-      ),
-    );
+    try {
+      return core.generateSingBoxConfig(
+        [n],
+        n.id,
+        _mode.coreMode,
+        options: core.ConfigOptions(
+          mixedPort: _mixedPort,
+          tun: tun,
+          clashApiPort: _clashPort,
+        ),
+      );
+    } on ArgumentError catch (e) {
+      throw CoreException('${e.message}');
+    }
   }
 
   @override
@@ -169,6 +206,8 @@ class RealCoreBridge implements CoreBridge {
         throw CoreException('安卓核心未接入（libbox/VpnService 缺失），无法连接。');
       }
       _current = node;
+      _selfTestOk = null;
+      _connectionStatus = '安卓 VPN（TUN）已启动，全部流量走节点。';
       return;
     }
     if (!_isDesktop) {
@@ -213,6 +252,7 @@ class RealCoreBridge implements CoreBridge {
       }
       if (await _clashVersion() != null) {
         _current = node;
+        await _afterConnected(node);
         return;
       }
       await Future<void>.delayed(const Duration(milliseconds: 200));
@@ -222,6 +262,90 @@ class RealCoreBridge implements CoreBridge {
     throw CoreException(
       'sing-box 启动超时（Clash API 未就绪）。最近日志：\n${_recentLogs.take(5).join('\n')}',
     );
+  }
+
+  /// 核心起来后：接管系统代理（Windows 非 TUN）+ 经本地代理自检。
+  /// v0.2.2 教训：只起 2080 不设系统代理，浏览器不走代理，
+  /// 界面却报「已连接」，流量 0 网页超时。
+  Future<void> _afterConnected(NodeItem node) async {
+    final parts = <String>[];
+    var proxyError = '';
+    if (Platform.isWindows && !_tun) {
+      try {
+        await _proxy.enable();
+        parts.add('系统代理已接管 127.0.0.1:$_mixedPort，浏览器直接可用');
+      } catch (e) {
+        proxyError = '$e';
+        parts.add(
+          '⚠ 系统代理设置失败（$e），浏览器不会走代理，'
+          '请手动设代理 127.0.0.1:$_mixedPort 或开 TUN',
+        );
+      }
+    } else if (_tun) {
+      parts.add('TUN 模式，全部流量走节点');
+    } else {
+      parts.add(
+        '本地代理 127.0.0.1:$_mixedPort'
+        '（本系统未自动接管系统代理，请在浏览器/系统里手动指向它）',
+      );
+    }
+    final (ok, detail) = await _selfTest();
+    _selfTestOk = ok;
+    if (ok) {
+      parts.add('自检通过：经代理访问外网正常（$detail）');
+    } else if (proxyError.isNotEmpty) {
+      parts.add('⚠ 自检未通过（$detail）且系统代理未生效，网页打不开');
+    } else {
+      parts.add(
+        '⚠ 自检未通过（$detail）：节点可能不通或被墙，'
+        '换个节点或检查节点信息；延迟能测通不代表能代理',
+      );
+    }
+    _connectionStatus = parts.join('；');
+  }
+
+  /// 经本地 mixed 代理真请求外网（generate_204），不经代理的
+  /// 直连结果不算数。两个目标任一通即通过。
+  Future<(bool, String)> _selfTest() async {
+    const targets = [
+      'https://www.gstatic.com/generate_204',
+      'https://cp.cloudflare.com/generate_204',
+    ];
+    Object? lastError;
+    for (final target in targets) {
+      final sw = Stopwatch()..start();
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 6)
+        ..findProxy = (_) => 'PROXY 127.0.0.1:$_mixedPort';
+      try {
+        final req = await client
+            .getUrl(Uri.parse(target))
+            .timeout(const Duration(seconds: 8));
+        final resp = await req.close().timeout(const Duration(seconds: 8));
+        await resp.drain<void>();
+        sw.stop();
+        if (resp.statusCode >= 200 && resp.statusCode < 400) {
+          return (true, '${sw.elapsedMilliseconds}ms');
+        }
+        lastError = 'HTTP ${resp.statusCode}';
+      } catch (e) {
+        lastError = e;
+      } finally {
+        client.close(force: true);
+      }
+    }
+    // 区分本地端口没起来 vs 节点不通，报错才对症。
+    try {
+      final socket = await Socket.connect(
+        '127.0.0.1',
+        _mixedPort,
+        timeout: const Duration(seconds: 2),
+      );
+      socket.destroy();
+      return (false, '本地代理端口正常但外网请求失败：$lastError');
+    } catch (_) {
+      return (false, '本地代理端口 $_mixedPort 未监听，核心可能已退出');
+    }
   }
 
   Future<String?> _clashVersion() async {
@@ -244,6 +368,16 @@ class RealCoreBridge implements CoreBridge {
   @override
   Future<void> disconnect() async {
     _current = null;
+    _connectionStatus = null;
+    _selfTestOk = null;
+    // 先恢复系统代理再停核心，浏览器不撞死端口。
+    if (Platform.isWindows) {
+      try {
+        await _proxy.restore();
+      } catch (_) {
+        // 恢复失败时备份文件还在，下次启动 restoreStale 兜底。
+      }
+    }
     if (Platform.isAndroid) {
       try {
         await _channel.invokeMethod('stop');
@@ -309,7 +443,7 @@ class RealCoreBridge implements CoreBridge {
       try {
         final client = HttpClient()
           ..connectionTimeout = const Duration(seconds: 15)
-          ..userAgent = 'cnm13/0.2.2';
+          ..userAgent = 'cnm13/0.2.3';
         final req = await client.getUrl(uri);
         final resp = await req.close();
         body = await resp.transform(utf8.decoder).join();

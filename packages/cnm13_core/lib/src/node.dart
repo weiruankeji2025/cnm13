@@ -39,6 +39,8 @@ class ProxyNode {
   String? peerPublicKey;
   String? localAddress;
   int? alterId;
+  String? security; // vmess scy: auto/aes-128-gcm/chacha20-poly1305/none/zero
+  String? headerType; // vmess type: none/http（tcp 伪装头）
   String? group;
   int? latencyMs;
   bool favorite;
@@ -70,6 +72,8 @@ class ProxyNode {
     this.peerPublicKey,
     this.localAddress,
     this.alterId,
+    this.security,
+    this.headerType,
     this.group,
     this.latencyMs,
     this.favorite = false,
@@ -107,6 +111,8 @@ class ProxyNode {
         'peerPublicKey': peerPublicKey,
         'localAddress': localAddress,
         'alterId': alterId,
+        'security': security,
+        'headerType': headerType,
         'group': group,
         'latencyMs': latencyMs,
         'favorite': favorite,
@@ -139,6 +145,8 @@ class ProxyNode {
         peerPublicKey: j['peerPublicKey'] as String?,
         localAddress: j['localAddress'] as String?,
         alterId: (j['alterId'] as num?)?.toInt(),
+        security: j['security'] as String?,
+        headerType: j['headerType'] as String?,
         group: j['group'] as String?,
         latencyMs: (j['latencyMs'] as num?)?.toInt(),
         favorite: j['favorite'] as bool? ?? false,

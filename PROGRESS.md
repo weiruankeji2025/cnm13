@@ -1,5 +1,12 @@
 # cnm13 第一期进度
 
+## 2026-12-29 v0.2.3 系统代理接管+自检（紧急修复）
+- 用户实测 v0.2.2 Windows：节点导入成功、显示已连接 127.0.0.1:2080、延迟 180ms，但流量 0、浏览器超时。根因：只起本地代理未设系统代理，TUN 关闭时浏览器不走 2080。
+- 修复：Windows 连接成功自动写注册表 Internet Settings 接管系统代理 127.0.0.1:2080（原设置落盘备份、WinInet 通知刷新），断开/退出恢复原设置，崩溃遗留下次启动凭备份恢复；界面连接卡显示系统代理状态。
+- 连接后自检：经本地代理请求 generate_204 验证真通，失败弹窗+状态行显示原因（节点不通/系统代理未生效/本地端口未监听），不再只报已连接。
+- VMess 字段补齐：scy 原样透传（未知回退 auto）、type 解析保留、空 host/path 不生成空头、h2->http transport、quic transport、kcp 明确报错。
+- 验证：核心单测 35/35（新增 vmess 3 项），analyze 无问题；本地双 sing-box VMess e2e（tool/e2e_vmess.sh）http/socks 代理均 200，绕过大陆配置 check 过；系统代理解析单测过。Windows 注册表实机未测（本机 Linux），待用户 Windows 复测。
+
 ## 2026-12-29 v0.2.2 导入智能识别
 - 用户实测：裸 base64 vmess 内容（无 vmess:// 前缀）粘进导入订阅框被拒。已修：核心层 classifyImportInput 智能识别——http/https 单链接=订阅拉取；vmess/vless/trojan/ss/hysteria2/tuic/socks 链接、裸 base64 vmess、裸 vmess JSON、多行链接=直接解析添加；识别不了才报错并列支持格式。
 - 导入订阅与添加节点两弹窗共用同一校验，提示文案写全协议含 vmess；订阅导入节点链接时追加不覆盖、只有订阅 URL 才替换并记录。

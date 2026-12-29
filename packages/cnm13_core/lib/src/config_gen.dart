@@ -160,7 +160,18 @@ Map<String, dynamic> _outbound(ProxyNode n) {
     case Protocol.vmess:
       base['uuid'] = n.uuid;
       base['alter_id'] = n.alterId ?? 0;
-      base['security'] = 'auto';
+      // scy 原样透传（sing-box 支持 auto/aes-128-gcm/
+      // chacha20-poly1305/none/zero）；未知值回退 auto，
+      // 避免整份配置被核心拒绝。
+      const vmessSecurity = {
+        'auto',
+        'aes-128-gcm',
+        'chacha20-poly1305',
+        'none',
+        'zero',
+      };
+      base['security'] =
+          vmessSecurity.contains(n.security) ? n.security : 'auto';
     case Protocol.vless:
       base['uuid'] = n.uuid;
       if (n.flow != null) base['flow'] = n.flow;
@@ -207,17 +218,41 @@ Map<String, dynamic> _outbound(ProxyNode n) {
         },
     };
   }
-  if (n.network == 'ws') {
-    base['transport'] = {
-      'type': 'ws',
-      if (n.path != null) 'path': n.path,
-      if (n.host != null) 'headers': {'Host': n.host},
-    };
-  } else if (n.network == 'grpc') {
-    base['transport'] = {
-      'type': 'grpc',
-      if (n.path != null) 'service_name': n.path
-    };
+  // 传输层映射（vmess net / vless type 共用）：
+  // ws/grpc 直通；h2/http -> sing-box http transport；
+  // quic -> quic transport；kcp sing-box 不支持，明确报错
+  // 而不是生成一份连不上的配置装成功。
+  switch (n.network) {
+    case 'ws':
+      base['transport'] = {
+        'type': 'ws',
+        if (n.path != null && n.path!.isNotEmpty) 'path': n.path,
+        if (n.host != null && n.host!.isNotEmpty) 'headers': {'Host': n.host},
+      };
+    case 'grpc':
+      base['transport'] = {
+        'type': 'grpc',
+        if (n.path != null && n.path!.isNotEmpty) 'service_name': n.path,
+      };
+    case 'h2':
+    case 'http':
+      base['transport'] = {
+        'type': 'http',
+        if (n.host != null && n.host!.isNotEmpty) 'host': [n.host],
+        if (n.path != null && n.path!.isNotEmpty) 'path': n.path,
+      };
+    case 'quic':
+      base['transport'] = {'type': 'quic'};
+    case 'kcp':
+      throw ArgumentError('节点「${n.name}」使用 mKCP 传输，sing-box 核心不支持，无法连接。');
+    case 'tcp':
+    case null:
+    case '':
+      // vmess type=http 是 TCP HTTP 伪装头，sing-box 无对应字段；
+      // 多数服务端不校验伪装头，按裸 TCP 连（自检会验证真通不通）。
+      break;
+    default:
+      throw ArgumentError('节点「${n.name}」传输方式 ${n.network} 不受支持，无法连接。');
   }
   base.removeWhere((k, v) => v == null);
   return base;

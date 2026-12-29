@@ -1,0 +1,231 @@
+/// Windows 系统代理接管/恢复（v0.2.3 紧急修复）。
+///
+/// 背景：v0.2.2 只起了本地 mixed 代理 127.0.0.1:2080，TUN 关闭时
+/// 浏览器根本不走这个端口，用户看到「已连接」但流量 0、网页超时。
+/// 本类在连接成功后写注册表 Internet Settings 让浏览器走本地代理，
+/// 断开/退出时恢复用户原设置；原设置同时落盘备份，程序崩溃或被
+/// 强杀后下次启动可凭备份恢复，不把用户系统代理留在死端口上。
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+class SystemProxyState {
+  const SystemProxyState({
+    this.enable,
+    this.server,
+    this.override,
+    this.autoConfigUrl,
+  });
+
+  final int? enable;
+  final String? server;
+  final String? override;
+  final String? autoConfigUrl;
+
+  Map<String, dynamic> toJson() => {
+    'enable': enable,
+    'server': server,
+    'override': override,
+    'autoConfigUrl': autoConfigUrl,
+  };
+
+  factory SystemProxyState.fromJson(Map<String, dynamic> j) => SystemProxyState(
+    enable: (j['enable'] as num?)?.toInt(),
+    server: j['server'] as String?,
+    override: j['override'] as String?,
+    autoConfigUrl: j['autoConfigUrl'] as String?,
+  );
+}
+
+/// 解析 `reg query` 输出（纯函数，可单测）。
+/// 输出形如：
+///     ProxyEnable    REG_DWORD    0x1
+///     ProxyServer    REG_SZ    127.0.0.1:2080
+SystemProxyState parseRegQuery(String out) {
+  int? enable;
+  String? server, override, autoConfigUrl;
+  for (final line in out.split('\n')) {
+    final m = RegExp(
+      r'^\s+(ProxyEnable|ProxyServer|ProxyOverride|AutoConfigURL)\s+REG_(?:DWORD|SZ|EXPAND_SZ)\s+(.*\S)\s*$',
+    ).firstMatch(line);
+    if (m == null) continue;
+    final value = m.group(2)!.trim();
+    switch (m.group(1)) {
+      case 'ProxyEnable':
+        enable = value.startsWith('0x')
+            ? int.tryParse(value.substring(2), radix: 16)
+            : int.tryParse(value);
+      case 'ProxyServer':
+        server = value;
+      case 'ProxyOverride':
+        override = value;
+      case 'AutoConfigURL':
+        autoConfigUrl = value;
+    }
+  }
+  return SystemProxyState(
+    enable: enable,
+    server: server,
+    override: override,
+    autoConfigUrl: autoConfigUrl,
+  );
+}
+
+class WindowsSystemProxy {
+  WindowsSystemProxy({required this.backupFile, this.port = 2080});
+
+  final File backupFile;
+  final int port;
+
+  static const _key =
+      r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings';
+
+  String get proxyServer => '127.0.0.1:$port';
+  bool get supported => Platform.isWindows;
+
+  SystemProxyState? _original;
+  bool _active = false;
+  bool get active => _active;
+
+  Future<ProcessResult> _reg(List<String> args) =>
+      Process.run('reg', args).timeout(const Duration(seconds: 10));
+
+  Future<SystemProxyState> _read() async {
+    final r = await _reg(['query', _key]);
+    if (r.exitCode != 0) {
+      throw StateError('读取系统代理注册表失败：${r.stderr}');
+    }
+    return parseRegQuery('${r.stdout}');
+  }
+
+  Future<void> _writeValue(String name, String type, String value) async {
+    final r = await _reg([
+      'add',
+      _key,
+      '/v',
+      name,
+      '/t',
+      type,
+      '/d',
+      value,
+      '/f',
+    ]);
+    if (r.exitCode != 0) {
+      throw StateError('写系统代理 $name 失败：${r.stderr}');
+    }
+  }
+
+  Future<void> _deleteValue(String name) async {
+    // 值不存在时 reg 返回非 0，恢复场景下不算失败。
+    await _reg(['delete', _key, '/v', name, '/f']);
+  }
+
+  /// 通知 WinInet 设置已变更，让已打开的浏览器尽快拾取新代理。
+  /// 失败不致命：新开的浏览器仍会读注册表。
+  Future<void> _notify() async {
+    try {
+      const script =
+          "Add-Type -Namespace Cnm13 -Name WinInet -MemberDefinition "
+          "'[DllImport(\"wininet.dll\")] public static extern bool "
+          "InternetSetOption(int h, int o, int b, int l);'; "
+          '[Cnm13.WinInet]::InternetSetOption(0, 39, 0, 0); '
+          '[Cnm13.WinInet]::InternetSetOption(0, 37, 0, 0)';
+      await Process.run('powershell', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        script,
+      ]).timeout(const Duration(seconds: 8));
+    } catch (_) {
+      // 忽略：注册表已写，通知只是加速生效。
+    }
+  }
+
+  bool _isOurs(SystemProxyState s) =>
+      s.enable == 1 && (s.server ?? '').contains(proxyServer);
+
+  /// 上次崩溃/强杀遗留：备份还在且系统代理正指向我们时恢复原设置。
+  /// 返回 true 表示做过恢复。
+  Future<bool> restoreStale() async {
+    if (!supported || _active) return false;
+    if (!backupFile.existsSync()) return false;
+    try {
+      final current = await _read();
+      if (!_isOurs(current)) {
+        // 用户已自己改掉代理，备份作废，不要覆盖用户新设置。
+        backupFile.deleteSync();
+        return false;
+      }
+      final saved = SystemProxyState.fromJson(
+        jsonDecode(backupFile.readAsStringSync()) as Map<String, dynamic>,
+      );
+      await _apply(saved);
+      backupFile.deleteSync();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 接管系统代理。已接管时重复调用不覆盖原始备份。
+  Future<void> enable() async {
+    if (!supported) return;
+    if (_active) return;
+    await restoreStale();
+    final current = await _read();
+    _original = current;
+    // 先落盘备份再改注册表：中途崩溃也能恢复。
+    backupFile.parent.createSync(recursive: true);
+    backupFile.writeAsStringSync(jsonEncode(current.toJson()));
+    // 保留用户原 ProxyOverride 并补本地地址直连，避免回环。
+    final override = <String>{
+      ...?(current.override?.split(';').map((e) => e.trim())),
+      '127.0.0.1',
+      'localhost',
+      '<local>',
+    }.where((e) => e.isNotEmpty).join(';');
+    await _writeValue('ProxyServer', 'REG_SZ', proxyServer);
+    await _writeValue('ProxyOverride', 'REG_SZ', override);
+    await _writeValue('ProxyEnable', 'REG_DWORD', '1');
+    _active = true;
+    await _notify();
+  }
+
+  Future<void> _apply(SystemProxyState s) async {
+    if (s.server == null) {
+      await _deleteValue('ProxyServer');
+    } else {
+      await _writeValue('ProxyServer', 'REG_SZ', s.server!);
+    }
+    if (s.override == null) {
+      await _deleteValue('ProxyOverride');
+    } else {
+      await _writeValue('ProxyOverride', 'REG_SZ', s.override!);
+    }
+    if (s.autoConfigUrl == null) {
+      await _deleteValue('AutoConfigURL');
+    } else {
+      await _writeValue('AutoConfigURL', 'REG_SZ', s.autoConfigUrl!);
+    }
+    await _writeValue('ProxyEnable', 'REG_DWORD', '${s.enable ?? 0}');
+    await _notify();
+  }
+
+  /// 恢复用户原设置。未接管时无操作（不乱动用户代理）。
+  Future<void> restore() async {
+    if (!supported || !_active) return;
+    final original =
+        _original ??
+        (backupFile.existsSync()
+            ? SystemProxyState.fromJson(
+                jsonDecode(backupFile.readAsStringSync())
+                    as Map<String, dynamic>,
+              )
+            : const SystemProxyState(enable: 0));
+    await _apply(original);
+    _active = false;
+    _original = null;
+    if (backupFile.existsSync()) backupFile.deleteSync();
+  }
+}

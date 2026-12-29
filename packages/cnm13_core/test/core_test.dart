@@ -334,4 +334,72 @@ proxies:
       expect(tags.length, nodes.length);
     });
   });
+
+  group('vmess fields (v0.2.3)', () {
+    test('scy/type/aid 解析并透传到配置', () {
+      final n = parseShareLink(
+          'vmess://eyJ2IjogIjIiLCAicHMiOiAiVk0iLCAiYWRkIjogInZtLmV4YW1wbGUuY29tIiwgInBvcnQiOiAiNDQzIiwgImlkIjogIjExMTExMTExLTIyMjItMzMzMy00NDQ0LTU1NTU1NTU1NTU1NSIsICJhaWQiOiAiMiIsICJzY3kiOiAiYWVzLTEyOC1nY20iLCAibmV0IjogIndzIiwgInR5cGUiOiAibm9uZSIsICJob3N0IjogImNkbi5leGFtcGxlLmNvbSIsICJwYXRoIjogIi93cyIsICJ0bHMiOiAidGxzIiwgInNuaSI6ICJzLmV4YW1wbGUuY29tIn0=')!;
+      expect(n.security, 'aes-128-gcm');
+      expect(n.headerType, 'none');
+      expect(n.alterId, 2);
+      final c = generateSingBoxConfig([n], n.id, ProxyMode.global);
+      final o = (c['outbounds'] as List)
+          .firstWhere((e) => (e as Map)['type'] == 'vmess') as Map;
+      expect(o['security'], 'aes-128-gcm');
+      expect(o['alter_id'], 2);
+      expect((o['transport'] as Map)['type'], 'ws');
+      expect(((o['transport'] as Map)['headers'] as Map)['Host'],
+          'cdn.example.com');
+      // json 往返不丢字段
+      final m = ProxyNode.fromJson(n.toJson());
+      expect(m.security, 'aes-128-gcm');
+      expect(m.headerType, 'none');
+    });
+    test('未知 scy 回退 auto，空 host/path 不生成空头', () {
+      final n = ProxyNode(
+          id: 'v1',
+          name: 'V',
+          protocol: Protocol.vmess,
+          server: 'a.example.com',
+          port: 443,
+          uuid: 'u',
+          security: 'bogus',
+          network: 'ws',
+          host: '',
+          path: '');
+      final c = generateSingBoxConfig([n], n.id, ProxyMode.global);
+      final o = (c['outbounds'] as List)
+          .firstWhere((e) => (e as Map)['type'] == 'vmess') as Map;
+      expect(o['security'], 'auto');
+      expect((o['transport'] as Map).containsKey('headers'), isFalse);
+      expect((o['transport'] as Map).containsKey('path'), isFalse);
+    });
+    test('h2 映射 http transport，kcp 明确报错', () {
+      final h2 = ProxyNode(
+          id: 'v2',
+          name: 'H2',
+          protocol: Protocol.vmess,
+          server: 'a.example.com',
+          port: 443,
+          uuid: 'u',
+          network: 'h2',
+          host: 'h.example.com',
+          path: '/h2',
+          tls: true);
+      final c = generateSingBoxConfig([h2], h2.id, ProxyMode.global);
+      final o = (c['outbounds'] as List)
+          .firstWhere((e) => (e as Map)['type'] == 'vmess') as Map;
+      expect((o['transport'] as Map)['type'], 'http');
+      final kcp = ProxyNode(
+          id: 'v3',
+          name: 'K',
+          protocol: Protocol.vmess,
+          server: 'a.example.com',
+          port: 443,
+          uuid: 'u',
+          network: 'kcp');
+      expect(() => generateSingBoxConfig([kcp], kcp.id, ProxyMode.global),
+          throwsArgumentError);
+    });
+  });
 }

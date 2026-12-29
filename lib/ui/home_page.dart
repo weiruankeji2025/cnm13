@@ -77,12 +77,16 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
+    // 上次崩溃遗留的系统代理（指向已死端口）先恢复，别让浏览器一直超时。
+    _bridge.restoreStaleSystemProxy();
     _syncTimer();
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    // 退出恢复系统代理原设置（备份文件兜底崩溃场景）。
+    if (_connected) _bridge.disconnect();
     super.dispose();
   }
 
@@ -157,7 +161,13 @@ class _HomePageState extends State<HomePage> {
           _connected = true;
           _connectedFor = Duration.zero;
         });
-        _showMessage('已连接 ${_selectedNode.name}，本地代理 127.0.0.1:2080');
+        final status = _bridge.connectionStatus;
+        if (_bridge.selfTestOk == false) {
+          // 自检没过不许只报已连接：弹窗说清原因。
+          _showError(CoreException('核心已启动但自检未通过，网页可能打不开。\n\n${status ?? ''}'));
+        } else {
+          _showMessage('已连接 ${_selectedNode.name}。${status ?? ''}');
+        }
       }
     } catch (e) {
       if (mounted) _showError(e);
@@ -340,7 +350,7 @@ class _HomePageState extends State<HomePage> {
           Padding(
             padding: const EdgeInsets.all(16),
             child: Text(
-              '核心 sing-box（GPL-3.0）\ncnm13 v0.2.2\n主题：默认亮色，可切换',
+              '核心 sing-box（GPL-3.0）\ncnm13 v0.2.3\n主题：默认亮色，可切换',
               style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
             ),
           ),
@@ -481,6 +491,7 @@ class _HomePageState extends State<HomePage> {
                     _connected
                         ? '${_selectedNode.protocol} · 连接时长 $_durationText'
                               ' · 本地代理 127.0.0.1:2080'
+                              '${_bridge.connectionStatus == null ? '' : '\n${_bridge.connectionStatus}'}'
                         : _nodes.isEmpty
                         ? '先导入订阅或添加节点'
                         : '选择节点后点「连接」',

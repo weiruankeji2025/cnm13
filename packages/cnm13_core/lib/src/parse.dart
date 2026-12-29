@@ -111,8 +111,13 @@ ProxyNode _vmess(String s, String? group) {
   return _vmessJson(j, group);
 }
 
+String? _nonEmpty(Object? v) {
+  final s = (v as String?)?.trim();
+  return (s == null || s.isEmpty) ? null : s;
+}
+
 ProxyNode _vmessJson(Map<String, dynamic> j, String? group) {
-  final net = (j['net'] as String?) ?? 'tcp';
+  final net = _nonEmpty(j['net']) ?? 'tcp';
   return ProxyNode(
     id: _newId(),
     name: (j['ps'] as String?) ?? '${j['add']}:${j['port']}',
@@ -122,12 +127,15 @@ ProxyNode _vmessJson(Map<String, dynamic> j, String? group) {
     uuid: j['id'] as String?,
     alterId: int.tryParse('${j['aid'] ?? 0}') ?? 0,
     network: net,
-    path: j['path'] as String?,
-    host: j['host'] as String?,
+    path: _nonEmpty(j['path']),
+    host: _nonEmpty(j['host']),
     tls: (j['tls'] as String?) == 'tls',
-    sni: j['sni'] as String? ?? j['host'] as String?,
-    alpn: j['alpn'] as String?,
-    fingerprint: j['fp'] as String?,
+    sni: _nonEmpty(j['sni']) ?? _nonEmpty(j['host']),
+    alpn: _nonEmpty(j['alpn']),
+    fingerprint: _nonEmpty(j['fp']),
+    // scy 此前被丢弃、配置一律 auto；type 此前被丢弃。
+    security: _nonEmpty(j['scy']),
+    headerType: _nonEmpty(j['type']),
     group: group,
   );
 }
