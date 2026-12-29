@@ -1,0 +1,106 @@
+name: ios-unsigned (实验版未签名 IPA)
+
+# 手动触发。产物是未签名 IPA，只能靠 AltStore/Sideloadly 用自己
+# Apple ID 自签名安装；免费账号无 Network Extension 权限，
+# PacketTunnel 扩展会被系统拒绝，装上只能看界面、连不上节点。
+# 正式可用需付费开发者账号 + libbox xcframework（见 ios/README.md）。
+# 本 workflow 未经实跑验证，首次运行失败按日志修。
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_prerelease:
+        description: '同时发布到 experimental prerelease（不覆盖正式 Latest）'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  ios-unsigned:
+    name: iOS 未签名 IPA（实验）
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: 生成 iOS 脚手架（保护手写文件与骨架）
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp -r lib /tmp/cnm13-lib
+          cp pubspec.yaml /tmp/cnm13-pubspec.yaml
+          cp README.md /tmp/cnm13-README.md
+          cp -r ios /tmp/cnm13-ios-skeleton
+          flutter create --platforms=ios --project-name cnm13 --org org.weiruan .
+          rm -rf lib test
+          mv /tmp/cnm13-lib lib
+          cp /tmp/cnm13-pubspec.yaml pubspec.yaml
+          cp /tmp/cnm13-README.md README.md
+          # 恢复骨架文件（flutter create 可能覆盖 ios/Runner 同名文件）
+          mkdir -p ios/Runner ios/PacketTunnel ios/Shared
+          cp /tmp/cnm13-ios-skeleton/Runner/CoreChannel.swift ios/Runner/
+          cp /tmp/cnm13-ios-skeleton/Runner/TunnelManager.swift ios/Runner/
+          cp /tmp/cnm13-ios-skeleton/Runner/Runner.entitlements ios/Runner/
+          cp /tmp/cnm13-ios-skeleton/PacketTunnel/* ios/PacketTunnel/
+          cp /tmp/cnm13-ios-skeleton/Shared/TunnelConstants.swift ios/Shared/
+          cp /tmp/cnm13-ios-skeleton/README.md ios/README.md
+      - name: AppDelegate 注册 MethodChannel
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path('ios/Runner/AppDelegate.swift')
+          s = p.read_text()
+          if 'CoreChannel.register' not in s:
+              anchor = 'GeneratedPluginRegistrant.register(with: self)'
+              assert anchor in s, 'AppDelegate 锚点不存在，按实际生成文件修'
+              s = s.replace(anchor, anchor + '''
+              if let controller = window?.rootViewController as? FlutterViewController {
+                  CoreChannel.register(binaryMessenger: controller.binaryMessenger)
+              }''')
+              p.write_text(s)
+          print('AppDelegate 通道注册已注入')
+          PY
+      - name: 注入 PacketTunnel 扩展 target
+        shell: bash
+        run: |
+          gem install xcodeproj --no-document
+          ruby dist/experimental/add_packet_tunnel.rb
+      - run: flutter pub get
+      # libbox xcframework：官方 sing-box 无预编译 xcframework 发布资产，
+      # CI 不下载假核心；CoreEngine 占位会明确报错「核心尚未嵌入」。
+      # 正式版在 macOS 本地 make lib_ios 构建后嵌入 PacketTunnel target。
+      - name: 构建未签名 iOS App
+        run: flutter build ios --release --no-codesign
+      - name: 打包未签名 IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=$(find build/ios -maxdepth 3 -name 'Runner.app' | head -1)
+          test -n "$app" || { echo '找不到 Runner.app'; find build/ios -maxdepth 3; exit 1; }
+          ls "$app/PlugIns" || echo '警告: 无 PlugIns，扩展未嵌入'
+          rm -rf Payload cnm13-ios-unsigned.ipa
+          mkdir Payload
+          cp -r "$app" Payload/
+          zip -qry cnm13-ios-unsigned.ipa Payload
+          ls -lh cnm13-ios-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cnm13-ios-unsigned-ipa
+          path: cnm13-ios-unsigned.ipa
+          if-no-files-found: error
+      - name: 发布 experimental prerelease（可选）
+        if: inputs.publish_prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release view experimental >/dev/null 2>&1 || \
+            gh release create experimental --prerelease \
+              --title 'cnm13 实验版（iOS 未签名 IPA / 鸿蒙 HAP 说明）' \
+              --notes '实验版：iOS 未签名 IPA 需自签名安装，免费账号无 Network Extension 权限连不上节点，只看界面；鸿蒙 HAP 需本地 DevEco 自签名打包。正式版见 Latest。'
+          gh release upload experimental cnm13-ios-unsigned.ipa --clobber
