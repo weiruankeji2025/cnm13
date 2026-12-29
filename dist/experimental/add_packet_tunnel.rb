@@ -38,6 +38,36 @@ def add_file(group, basename)
   group.files.find { |f| f.path == basename } || group.new_file(basename)
 end
 
+# 构建 #4 失败修复：Xcode 找不到 ios/Runner/Runner.entitlements。
+# entitlements 不再依赖骨架恢复，缺失时按引用路径自动生成
+# （Runner 与 PacketTunnel 内容一致：packet-tunnel-provider + App Group），
+# workflow 里也显式生成一份，双保险。
+ENTITLEMENTS = <<~PLIST
+  <?xml version="1.0" encoding="UTF-8"?>
+  <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+  <plist version="1.0">
+  <dict>
+  \t<key>com.apple.developer.networking.networkextension</key>
+  \t<array>
+  \t\t<string>packet-tunnel-provider</string>
+  \t</array>
+  \t<key>com.apple.security.application-groups</key>
+  \t<array>
+  \t\t<string>group.org.weiruan.cnm13</string>
+  \t</array>
+  </dict>
+  </plist>
+PLIST
+%w[ios/Runner/Runner.entitlements
+   ios/PacketTunnel/PacketTunnel.entitlements].each do |p|
+  next if File.exist?(p) && !File.zero?(p)
+
+  require 'fileutils'
+  FileUtils.mkdir_p(File.dirname(p))
+  File.write(p, ENTITLEMENTS)
+  puts "已自动生成缺失的 #{p}"
+end
+
 # 注入前先核磁盘文件真在（相对仓库根），缺文件直接报清缺哪个
 %w[ios/Runner/CoreChannel.swift ios/Runner/TunnelManager.swift
    ios/Runner/Runner.entitlements
@@ -63,6 +93,8 @@ tunnel_constants = add_file(shared_group, 'TunnelConstants.swift')
 add_sources(runner, [add_file(runner_group, 'CoreChannel.swift'),
                      add_file(runner_group, 'TunnelManager.swift'),
                      tunnel_constants])
+# entitlements 加文件引用（不进 Sources），Xcode 工程里可见可定位
+add_file(runner_group, 'Runner.entitlements')
 runner.build_configurations.each do |c|
   c.build_settings['CODE_SIGN_ENTITLEMENTS'] = 'Runner/Runner.entitlements'
   c.build_settings['PRODUCT_BUNDLE_IDENTIFIER'] = 'org.weiruan.cnm13'
@@ -80,6 +112,8 @@ ext_group = ensure_group(project, 'PacketTunnel')
 add_sources(ext, [add_file(ext_group, 'PacketTunnelProvider.swift'),
                   add_file(ext_group, 'CoreEngine.swift'),
                   tunnel_constants])
+add_file(ext_group, 'PacketTunnel.entitlements')
+add_file(ext_group, 'Info.plist')
 
 # 版本号跟 Runner 对齐，Info.plist 里的 $(MARKETING_VERSION) 等才有值
 runner_cfg = runner.build_configurations.first.build_settings
