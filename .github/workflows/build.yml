@@ -7,6 +7,18 @@ on:
   pull_request:
   workflow_dispatch:
 
+# 说明：android/、windows/ 只有说明文档，构建前用 flutter create
+# 生成平台脚手架，生成前备份、生成后恢复手写的 lib/、pubspec.yaml、
+# README.md，避免模板覆盖。
+# v0.2.0 起：Windows 包内置 sing-box 官方二进制子进程；
+# Android 包内置 libbox + VpnService（见 android-src/）。
+# 核心 sing-box GPL-3.0，固定版本并校验 SHA256 后才打包。
+# v0.3.0 起：Android 按 ABI 分包（--split-per-abi），不再出全架构
+# 通用包（v0.2.2 通用包约 280MB，libbox AAR 多架构 .so 是主因）。
+# 用户按设备选包：绝大多数手机下 arm64-v8a；老 32 位机 armeabi-v7a；
+# x86_64 仅模拟器/少数平板。分包后每个 APK 只含本 ABI 的
+# libbox .so 与 Flutter 引擎，体积以本 job 日志/摘要实测为准。
+
 jobs:
   test-core:
     name: 核心逻辑单测
@@ -45,7 +57,7 @@ jobs:
         with:
           path: /tmp/libbox.aar
           key: libbox-v1.14.12-go1.26.12-ndk28.0.13004108
-      - name: 构建 libbox AAR
+      - name: 构建 libbox AAR（官方 sing-box 锁定 tag）
         if: steps.libbox-cache.outputs.cache-hit != 'true'
         run: |
           git clone --depth 1 --branch "$SING_BOX_TAG" https://github.com/SagerNet/sing-box.git /tmp/sing-box-src
@@ -63,11 +75,21 @@ jobs:
           cd /tmp && rm -rf aar-check && mkdir aar-check && cd aar-check
           unzip -o /tmp/libbox.aar classes.jar >/dev/null
           javap -classpath classes.jar io.nekohasekai.libbox.Libbox io.nekohasekai.libbox.CommandServer io.nekohasekai.libbox.PlatformInterface | head -n 80
+      - name: 记录 libbox AAR 各 ABI 体积（瘦身依据）
+        run: |
+          ls -lh /tmp/libbox.aar
+          unzip -l /tmp/libbox.aar 'jni/*' || true
+          {
+            echo '### libbox AAR jni/ 明细'
+            echo '```'
+            unzip -l /tmp/libbox.aar 'jni/*' || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
-      - name: 生成 Android 平台脚手架
+      - name: 生成 Android 平台脚手架（保护手写文件）
         shell: bash
         run: |
           cp -r lib /tmp/cnm13-lib
@@ -78,7 +100,7 @@ jobs:
           mv /tmp/cnm13-lib lib
           cp /tmp/cnm13-pubspec.yaml pubspec.yaml
           cp /tmp/cnm13-README.md README.md
-      - name: 注入安卓核心代码
+      - name: 注入 cnm13 安卓核心代码（VpnService+libbox）
         shell: bash
         run: |
           mkdir -p android/app/libs
@@ -89,11 +111,57 @@ jobs:
           python3 android-src/patch_android.py
           grep -n "Cnm13VpnService" android/app/src/main/AndroidManifest.xml
       - run: flutter pub get
-      - run: flutter build apk --release
+      # 分架构打包：每个 APK 只含对应 ABI 的 libbox .so + Flutter 引擎。
+      # --target-platform 写死三架构，避免默认集合随 Flutter 版本漂移；
+      # 不含 android-x86（32 位 x86，Flutter 已无此引擎、libbox 的
+      # jni/x86/*.so 由 android-src/patch_android.py 从 AAR 中裁掉）。
+      # 注意：不要再在 gradle 里加 ndk abiFilters，它与 split-per-abi
+      # 生成的 splits.abi 冲突，AGP 会直接报错（见 patch_android.py）。
+      - name: 构建分架构 APK（split-per-abi）
+        run: >-
+          flutter build apk --release --split-per-abi
+          --target-platform android-arm64,android-arm,android-x64
+      - name: 重命名分架构 APK 并校验只含本 ABI 原生库
+        shell: bash
+        run: |
+          set -euo pipefail
+          out=build/app/outputs/flutter-apk
+          mkdir -p dist-apk
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            src="$out/app-$abi-release.apk"
+            dst="dist-apk/cnm13-android-$abi.apk"
+            test -f "$src" || { echo "缺产物: $src"; ls -lh "$out"; exit 1; }
+            cp "$src" "$dst"
+            echo "== $dst =="
+            ls -lh "$dst"
+            # 校验：APK 内 lib/ 下只能出现本 ABI 目录，混入其他架构即失败，
+            # 防止分包配置失效时又悄悄产出全架构大包。
+            libs="$(unzip -l "$dst" 'lib/*' | awk '{print $4}' | grep '^lib/' || true)"
+            echo "$libs"
+            echo "$libs" | grep -q "^lib/$abi/" || { echo "$dst 缺 lib/$abi/ 原生库"; exit 1; }
+            others="$(echo "$libs" | grep -v "^lib/$abi/" || true)"
+            test -z "$others" || { echo "$dst 混入其他 ABI: $others"; exit 1; }
+          done
+          {
+            echo '### Android 分架构 APK 体积'
+            echo '```'
+            ls -lh dist-apk/
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: cnm13-android-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          name: cnm13-android-arm64-v8a
+          path: dist-apk/cnm13-android-arm64-v8a.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cnm13-android-armeabi-v7a
+          path: dist-apk/cnm13-android-armeabi-v7a.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cnm13-android-x86_64
+          path: dist-apk/cnm13-android-x86_64.apk
           if-no-files-found: error
 
   windows:
@@ -105,7 +173,7 @@ jobs:
         with:
           channel: stable
           cache: true
-      - name: 生成 Windows 平台脚手架
+      - name: 生成 Windows 平台脚手架（保护手写文件）
         shell: bash
         run: |
           cp -r lib /tmp/cnm13-lib
@@ -118,7 +186,7 @@ jobs:
           cp /tmp/cnm13-README.md README.md
       - run: flutter pub get
       - run: flutter build windows --release
-      - name: 内置 sing-box 核心
+      - name: 内置 sing-box 核心（官方 v1.14.12，校验 SHA256）
         shell: pwsh
         run: |
           $url = 'https://github.com/SagerNet/sing-box/releases/download/v1.14.12/sing-box-1.14.12-windows-amd64.zip'
