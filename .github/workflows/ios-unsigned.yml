@@ -212,6 +212,11 @@ jobs:
           p.write_text(s)
           print('Podfile 核对通过：只有 Runner 挂 pods')
           PY
+          # 仓里 Generated.xcconfig 的 FLUTTER_ROOT 是本地路径，CI 上重写
+          FR=$(dirname $(dirname $(which flutter)))
+          echo "FLUTTER_ROOT 重写为 $FR"
+          sed -i '' "s|^FLUTTER_ROOT=.*|FLUTTER_ROOT=$FR|" ios/Flutter/Generated.xcconfig
+          grep FLUTTER_ROOT ios/Flutter/Generated.xcconfig
           (cd ios && pod install)
           ruby dist/experimental/add_packet_tunnel.rb
       # libbox xcframework：官方 sing-box 无预编译 xcframework 发布资产，
