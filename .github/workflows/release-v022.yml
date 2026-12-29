@@ -37,7 +37,7 @@ jobs:
           - Android：libbox + VpnService 接入，连接走系统 VPN 授权。
           - 订阅导入真实拉取解析，节点列表替换示例节点；流量卡改为核心 Clash API 实时统计；测延迟真实 TCP。
           ## 下载
-          Windows cnm13-windows-x64.zip（含 sing-box.exe）优先发布；Android app-release.apk 构建完成后补齐附件，如本页暂无 APK 请稍后刷新。iOS/鸿蒙待开发者账号无包。不卖节点不内置订阅。GPL-3.0。
+          Windows cnm13-windows-x64.zip（含 sing-box.exe）；Android app-release.apk。iOS/鸿蒙待开发者账号无包。不卖节点不内置订阅。GPL-3.0。
           EOF
           FILES="dist/cnm13-windows-x64.zip"
           if [ -f dist/app-release.apk ]; then FILES="$FILES dist/app-release.apk"; fi
@@ -48,4 +48,4 @@ jobs:
           else
             gh release create v0.2.2 $FILES --title "cnm13 v0.2.2" --notes-file /tmp/notes.md --latest
           fi
-          gh release view v0.2.2 --json url,tagName,isLatest,assets
+          gh release view v0.2.2 --json url,tagName,assets
