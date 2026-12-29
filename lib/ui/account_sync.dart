@@ -99,9 +99,86 @@ class AccountSyncController extends ChangeNotifier {
     });
   }
 
+  /// 同步前自动备份本地状态（与账号文件同目录，
+  /// cnm13-state-backup-<时间>.json，保留最近 5 份）。
+  /// 同步合并出任何意外都能从设置页一键恢复，绝不裸奔合并。
+  Future<void> _backupBeforeSync() async {
+    if (state.nodes.isEmpty && state.subscriptions.isEmpty) return;
+    try {
+      final dir = File(accountFilePath).parent;
+      await dir.create(recursive: true);
+      final ts = DateTime.now().millisecondsSinceEpoch;
+      await File('${dir.path}${Platform.pathSeparator}'
+              'cnm13-state-backup-$ts.json')
+          .writeAsString(jsonEncode(state.toJson()), flush: true);
+      final backups = await _backupFiles();
+      for (final old in backups.skip(5)) {
+        try {
+          await old.delete();
+        } catch (_) {}
+      }
+    } catch (_) {
+      // 备份失败不阻塞同步（合并本身已有清零保险）。
+    }
+  }
+
+  Future<List<File>> _backupFiles() async {
+    try {
+      final dir = File(accountFilePath).parent;
+      if (!await dir.exists()) return [];
+      final files = await dir
+          .list()
+          .where((e) =>
+              e is File &&
+              e.path
+                  .split(Platform.pathSeparator)
+                  .last
+                  .startsWith('cnm13-state-backup-') &&
+              e.path.endsWith('.json'))
+          .cast<File>()
+          .toList();
+      files.sort((a, b) => b.path.compareTo(a.path)); // 新→旧
+      return files;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  /// 是否有可恢复的同步前备份（设置页按钮显隐）。
+  Future<bool> get hasBackup async => (await _backupFiles()).isNotEmpty;
+
+  /// 恢复最近一份同步前备份（节点/订阅/改名/规则），
+  /// 恢复后标记待同步，下次同步以本地为准回传云端。
+  Future<void> restoreLatestBackup() async {
+    final backups = await _backupFiles();
+    if (backups.isEmpty) {
+      showMessage('没有可恢复的同步前备份');
+      return;
+    }
+    try {
+      final j = jsonDecode(await backups.first.readAsString());
+      final restored =
+          core.AppState.fromJson((j as Map).cast<String, dynamic>());
+      state
+        ..nodes = restored.nodes
+        ..subscriptions = restored.subscriptions
+        ..customNodeNames = restored.customNodeNames
+        ..customRules = restored.customRules
+        ..deletedNodeKeys = {}
+        ..deletedSubUrls = {}
+        ..syncUpdatedAtMs = DateTime.now().millisecondsSinceEpoch;
+      onMerged();
+      markDirty();
+      showMessage('已恢复同步前备份，共 ${restored.nodes.length} 个节点');
+    } catch (e) {
+      showMessage('恢复备份失败：$e');
+    }
+  }
+
   Future<void> syncNow({bool silent = false}) async {
     final acc = account;
     if (acc == null || syncing) return;
+    await _backupBeforeSync();
     syncing = true;
     lastError = null;
     notifyListeners();
@@ -134,6 +211,9 @@ class AccountSyncController extends ChangeNotifier {
   }
 
   Future<void> logout() async {
+    // 退出只清会话，绝不清本地节点/订阅；待发的防抖自动
+    // 同步一并取消，避免退出后还拿旧会话同步。
+    _debounce?.cancel();
     final acc = account;
     account = null;
     await _saveAccount();
@@ -245,9 +325,23 @@ class AccountSyncCard extends StatelessWidget {
                     ),
                   ],
                 ),
+                FutureBuilder<bool>(
+                  future: controller.hasBackup,
+                  builder: (context, snap) => snap.data == true
+                      ? Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton.icon(
+                            icon: const Icon(Icons.restore, size: 18),
+                            label: const Text('恢复同步前自动备份'),
+                            onPressed: controller.restoreLatestBackup,
+                          ),
+                        )
+                      : const SizedBox.shrink(),
+                ),
                 const Text(
                   '加密备份 .cnm13bak 用口令加密，可存网盘；'
-                  '忘记口令无法恢复。同步口令与登录密码分离派生、永不上传。',
+                  '忘记口令无法恢复。同步口令与登录密码分离派生、永不上传。'
+                  '每次同步前自动备份本地节点，退出账号不清本地数据。',
                   style: TextStyle(fontSize: 11, height: 1.4),
                 ),
               ],
@@ -264,8 +358,8 @@ class AccountSyncCard extends StatelessWidget {
     return '${t.month}月${t.day}日 ${two(t.hour)}:${two(t.minute)}';
   }
 
-  Future<void> _busy(BuildContext context, String label,
-      Future<void> Function() task) async {
+  Future<void> _busy(
+      BuildContext context, String label, Future<void> Function() task) async {
     showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -429,8 +523,7 @@ class AccountSyncCard extends StatelessWidget {
           return;
         }
         if (config['turnstile_enabled'] == true) {
-          controller.showMessage(
-              '服务器开启了人机验证，App 内暂无法完成注册，请联系管理员或稍后再试');
+          controller.showMessage('服务器开启了人机验证，App 内暂无法完成注册，请联系管理员或稍后再试');
           return;
         }
         final salt = core.secureRandomBytes(16);
@@ -615,8 +708,7 @@ class AccountSyncCard extends StatelessWidget {
                 controller: passCtrl,
                 obscureText: true,
                 decoration: const InputDecoration(
-                    labelText: '新密码（至少 10 位）',
-                    border: OutlineInputBorder()),
+                    labelText: '新密码（至少 10 位）', border: OutlineInputBorder()),
               ),
             ],
           ),
@@ -647,8 +739,7 @@ class AccountSyncCard extends StatelessWidget {
           controller.showMessage('重置失败：账号不存在或未设置恢复码');
           return;
         }
-        final masterKey =
-            core.unwrapMasterKey(recKeys.kek, wrappedRecovery);
+        final masterKey = core.unwrapMasterKey(recKeys.kek, wrappedRecovery);
         final salt = core.secureRandomBytes(16);
         final keys = await _deriveInIsolate(passCtrl.text, salt);
         await controller.client.recoverReset(
@@ -695,8 +786,8 @@ class AccountSyncCard extends StatelessWidget {
   }
 
   Future<void> _exportBak(BuildContext context) async {
-    final pass = await _askPassphrase(
-        context, '导出加密备份', '备份口令（至少 8 位，忘口令无法恢复）');
+    final pass =
+        await _askPassphrase(context, '导出加密备份', '备份口令（至少 8 位，忘口令无法恢复）');
     if (pass == null || !context.mounted) return;
     await _busy(context, '正在加密备份…', () async {
       try {
@@ -709,8 +800,7 @@ class AccountSyncCard extends StatelessWidget {
           {'state': controller.state.toJson(), 'pass': pass},
         );
         await Clipboard.setData(ClipboardData(text: bak));
-        controller.showMessage(
-            '加密备份已复制到剪贴板，粘贴存为 .cnm13bak 文件保管（口令别和文件放一起）');
+        controller.showMessage('加密备份已复制到剪贴板，粘贴存为 .cnm13bak 文件保管（口令别和文件放一起）');
       } on FormatException catch (e) {
         controller.showMessage('导出失败：${e.message}');
       }
@@ -750,7 +840,8 @@ class AccountSyncCard extends StatelessWidget {
       try {
         final restored = await compute(
           (Map<String, dynamic> args) => core
-              .importEncryptedBackup(args['text'] as String, args['pass'] as String)
+              .importEncryptedBackup(
+                  args['text'] as String, args['pass'] as String)
               .toJson(),
           {'text': text, 'pass': pass},
         );

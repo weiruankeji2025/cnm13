@@ -52,15 +52,23 @@ void main() {
       final r = aes256GcmEncrypt(key, iv, utf8.encode('secret'),
           aad: utf8.encode('aad'));
       final badCt = Uint8List.fromList(r.ciphertext)..[0] ^= 1;
-      expect(() => aes256GcmDecrypt(key, iv, badCt, r.tag, aad: utf8.encode('aad')),
+      expect(
+          () =>
+              aes256GcmDecrypt(key, iv, badCt, r.tag, aad: utf8.encode('aad')),
           throwsFormatException);
       final badTag = Uint8List.fromList(r.tag)..[0] ^= 1;
-      expect(() => aes256GcmDecrypt(key, iv, r.ciphertext, badTag, aad: utf8.encode('aad')),
+      expect(
+          () => aes256GcmDecrypt(key, iv, r.ciphertext, badTag,
+              aad: utf8.encode('aad')),
           throwsFormatException);
-      expect(() => aes256GcmDecrypt(key, iv, r.ciphertext, r.tag, aad: utf8.encode('other')),
+      expect(
+          () => aes256GcmDecrypt(key, iv, r.ciphertext, r.tag,
+              aad: utf8.encode('other')),
           throwsFormatException);
-      expect(() => aes256GcmDecrypt(secureRandomBytes(32), iv, r.ciphertext, r.tag,
-          aad: utf8.encode('aad')), throwsFormatException);
+      expect(
+          () => aes256GcmDecrypt(secureRandomBytes(32), iv, r.ciphertext, r.tag,
+              aad: utf8.encode('aad')),
+          throwsFormatException);
     });
   });
 
@@ -127,12 +135,12 @@ void main() {
       ]);
       remoteState.customNodeNames['k1'] = '远端名';
       remoteState.customNodeNames['k2'] = '远端独有';
-      final report = mergeSyncPayload(
-          local, buildSyncPayload(remoteState, nowMs: 2000));
+      final report =
+          mergeSyncPayload(local, buildSyncPayload(remoteState, nowMs: 2000));
       expect(local.nodes.length, 2);
       expect(report.addedNodes, 1);
-      expect(local.nodes.firstWhere((n) => n.server == 'a.com').favorite,
-          isTrue);
+      expect(
+          local.nodes.firstWhere((n) => n.server == 'a.com').favorite, isTrue);
       expect(local.customNodeNames['k1'], '本地名');
       expect(local.customNodeNames['k2'], '远端独有');
     });
@@ -142,8 +150,8 @@ void main() {
       final local = AppState(nodes: [victim, node('2', 'b.com')]);
       final remoteState = AppState();
       remoteState.deletedNodeKeys[victim.stableKey] = 3000;
-      final report = mergeSyncPayload(
-          local, buildSyncPayload(remoteState, nowMs: 3000));
+      final report =
+          mergeSyncPayload(local, buildSyncPayload(remoteState, nowMs: 3000));
       expect(local.nodes.map((n) => n.server), ['b.com']);
       expect(report.removedNodes, 1);
 
@@ -164,8 +172,8 @@ void main() {
         SubscriptionInfo(url: 'https://x/sub', autoUpdateHours: 12),
         SubscriptionInfo(url: 'https://y/sub'),
       ]);
-      final report = mergeSyncPayload(
-          local, buildSyncPayload(remoteState, nowMs: 2000));
+      final report =
+          mergeSyncPayload(local, buildSyncPayload(remoteState, nowMs: 2000));
       expect(local.subscriptions.length, 2);
       expect(report.addedSubs, 1);
       expect(local.subscriptionByUrl('https://x/sub')!.remark, '本地备注');
@@ -180,13 +188,13 @@ void main() {
       final remoteState = AppState();
       remoteState.settings.remoteDnsServer = '9.9.9.9';
       // 远端旧包不覆盖。
-      var report = mergeSyncPayload(
-          local, buildSyncPayload(remoteState, nowMs: 4000));
+      var report =
+          mergeSyncPayload(local, buildSyncPayload(remoteState, nowMs: 4000));
       expect(report.settingsApplied, isFalse);
       expect(local.settings.remoteDnsServer, '8.8.8.8');
       // 远端新包覆盖可同步项，端口保留本地。
-      report = mergeSyncPayload(
-          local, buildSyncPayload(remoteState, nowMs: 6000));
+      report =
+          mergeSyncPayload(local, buildSyncPayload(remoteState, nowMs: 6000));
       expect(report.settingsApplied, isTrue);
       expect(local.settings.remoteDnsServer, '9.9.9.9');
       expect(local.settings.mixedPort, 7777);
@@ -196,23 +204,131 @@ void main() {
   group('加密备份 .cnm13bak', () {
     test('导出/导入往返，错口令拒绝，短口令拒绝', () {
       final state = AppState(nodes: [node('1', 'a.com')]);
-      final bak = exportEncryptedBackup(state, 'passphrase-123',
-          iterations: 100000);
+      final bak =
+          exportEncryptedBackup(state, 'passphrase-123', iterations: 100000);
       expect(bak.contains('a.com'), isFalse); // 密文不漏明文
       final restored = importEncryptedBackup(bak, 'passphrase-123');
       expect(restored.nodes.single.server, 'a.com');
       expect(() => importEncryptedBackup(bak, 'wrong-pass'),
           throwsFormatException);
-      expect(() => exportEncryptedBackup(state, 'short'),
-          throwsFormatException);
+      expect(
+          () => exportEncryptedBackup(state, 'short'), throwsFormatException);
       expect(() => importEncryptedBackup('{"x":1}', 'passphrase-123'),
           throwsFormatException);
     });
   });
 
+  group('同步防丢数据回归（v0.8.3 真机视频）', () {
+    test('云端空包不覆盖本地节点/订阅/规则', () {
+      final local = AppState(nodes: [node('1', 'a.com')]);
+      local.syncUpdatedAtMs = 1000;
+      final remote = buildSyncPayload(AppState(), nowMs: 9000);
+      mergeSyncPayload(local, remote);
+      expect(local.nodes.length, 1);
+    });
+
+    test('云端缺失节点不删本地（无墓碑）', () {
+      final local = AppState(nodes: [node('1', 'a.com'), node('2', 'b.com')]);
+      local.syncUpdatedAtMs = 1000;
+      final remote =
+          buildSyncPayload(AppState(nodes: [node('2', 'b.com')]), nowMs: 9000);
+      final report = mergeSyncPayload(local, remote);
+      expect(local.nodes.length, 2);
+      expect(report.removedNodes, 0);
+    });
+
+    test('旧墓碑不删重新添加的节点，且不进上传包', () {
+      // 视频场景：云端留有 t=3000 墓碑，用户 t=8000 重新添加，
+      // 防抖自动同步拉到旧墓碑，节点不能消失。
+      final reAdded = node('1', 'a.com');
+      final local = AppState(nodes: [reAdded]);
+      local.syncUpdatedAtMs = 8000;
+      final remoteState = AppState();
+      remoteState.deletedNodeKeys[reAdded.stableKey] = 3000;
+      final report =
+          mergeSyncPayload(local, buildSyncPayload(remoteState, nowMs: 3000));
+      expect(local.nodes.length, 1);
+      expect(report.removedNodes, 0);
+      expect(local.deletedNodeKeys.containsKey(reAdded.stableKey), isFalse);
+      final upload = buildSyncPayload(local, nowMs: 9000);
+      expect((upload['nodes'] as List).length, 1);
+      expect((upload['deletedNodeKeys'] as Map).containsKey(reAdded.stableKey),
+          isFalse);
+    });
+
+    test('新墓碑仍能删除（别台设备刚删）', () {
+      final victim = node('1', 'a.com');
+      final local = AppState(nodes: [victim]);
+      local.syncUpdatedAtMs = 1000;
+      final remoteState = AppState();
+      remoteState.deletedNodeKeys[victim.stableKey] = 5000;
+      mergeSyncPayload(local, buildSyncPayload(remoteState, nowMs: 5000));
+      expect(local.nodes, isEmpty);
+    });
+
+    test('performSync 云端空包+旧墓碑：本地保留并回传修复', () async {
+      final mk = secureRandomBytes(32);
+      final localNode = node('1', 'a.com');
+      final cloudState = AppState();
+      cloudState.deletedNodeKeys[localNode.stableKey] = 3000;
+      var serverCipher = encryptSyncBlob(
+          mk, jsonEncode(buildSyncPayload(cloudState, nowMs: 3000)));
+      var serverVersion = 1;
+      final client = SyncClient(transport: (method, uri, headers, body) async {
+        if (method == 'GET') {
+          return (
+            status: 200,
+            body: jsonEncode(
+                {'version': serverVersion, 'ciphertext': serverCipher})
+          );
+        }
+        final req = jsonDecode(body!) as Map<String, dynamic>;
+        serverCipher = req['ciphertext'] as String;
+        serverVersion++;
+        return (status: 200, body: jsonEncode({'version': serverVersion}));
+      });
+      final account =
+          SyncAccount(email: 'a@b.c', token: 'tok', masterKeyB64: b64(mk));
+      final state = AppState(nodes: [localNode]);
+      state.syncUpdatedAtMs = 8000; // 重新添加时间晚于墓碑
+      await performSync(client: client, account: account, state: state);
+      expect(state.nodes.length, 1);
+      // 回传云端的包里有节点、无墓碑。
+      final uploaded =
+          jsonDecode(decryptSyncBlob(mk, serverCipher)) as Map<String, dynamic>;
+      expect((uploaded['nodes'] as List).length, 1);
+      expect(
+          (uploaded['deletedNodeKeys'] as Map).containsKey(localNode.stableKey),
+          isFalse);
+    });
+
+    test('performSync 云端无数据（首次同步）以本地为准上传', () async {
+      final mk = secureRandomBytes(32);
+      String? uploadedCipher;
+      final client = SyncClient(transport: (method, uri, headers, body) async {
+        if (method == 'GET') {
+          return (
+            status: 200,
+            body: jsonEncode({'version': 0, 'ciphertext': null})
+          );
+        }
+        uploadedCipher =
+            (jsonDecode(body!) as Map<String, dynamic>)['ciphertext'] as String;
+        return (status: 200, body: jsonEncode({'version': 1}));
+      });
+      final account =
+          SyncAccount(email: 'a@b.c', token: 'tok', masterKeyB64: b64(mk));
+      final state = AppState(nodes: [node('1', 'a.com')]);
+      await performSync(client: client, account: account, state: state);
+      expect(state.nodes.length, 1);
+      final uploaded = jsonDecode(decryptSyncBlob(mk, uploadedCipher!))
+          as Map<String, dynamic>;
+      expect((uploaded['nodes'] as List).length, 1);
+    });
+  });
+
   group('REST 客户端与完整同步（假服务器）', () {
-    test('默认 base 走 /index.php/wp-json/（根路径 PUT/DELETE 被 nginx 405）',
-        () async {
+    test('默认 base 走 /index.php/wp-json/（根路径 PUT/DELETE 被 nginx 405）', () async {
       final seen = <String>[];
       final client = SyncClient(transport: (method, uri, headers, body) async {
         seen.add('$method $uri');

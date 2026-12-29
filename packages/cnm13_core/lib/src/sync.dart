@@ -77,17 +77,25 @@ class MergeReport {
   int addedSubs = 0;
   int removedSubs = 0;
   bool settingsApplied = false;
+
+  /// 合并险些把本地节点清零时保险恢复的节点数（>0 说明云端
+  /// 数据异常，已以本地为准并回传修复云端）。
+  int guardRestoredNodes = 0;
   @override
-  String toString() =>
-      '新增节点 $addedNodes、删除节点 $removedNodes、新增订阅 $addedSubs、'
+  String toString() => '新增节点 $addedNodes、删除节点 $removedNodes、新增订阅 $addedSubs、'
       '删除订阅 $removedSubs${settingsApplied ? '、设置已更新' : ''}';
 }
 
 /// 把远端同步包合并进本地状态（条目级合并）：
 /// - 节点按 stableKey 并集，同 key 以远端字段为准（收藏取或）；
-/// - 墓碑：任一侧删除记录新于对方条目存在时删除并保留墓碑；
+///   云端缺失某节点绝不删除本地（只有明确墓碑才删）；
+/// - 墓碑只在删除时间新于本地最后变更（syncUpdatedAtMs）时才
+///   删除本地条目：本地在墓碑之后重新添加的节点不能被旧墓碑
+///   误删（v0.8.2 真机：云端留有旧墓碑，用户重新添加节点后
+///   防抖自动同步拉到旧墓碑，节点当场消失变 0）；
 /// - 订阅按 URL 并集，备注/分组取非空、自动更新取大；
 /// - 设置/主题/模式整段 LWW：远端 updated_at 较新才覆盖；
+///   云端空包（无节点/订阅/组/规则）不覆盖本地非空数据；
 /// - 改名覆盖层并集，本地优先（刚改的别被旧包盖掉）。
 MergeReport mergeSyncPayload(
   AppState local,
@@ -96,6 +104,7 @@ MergeReport mergeSyncPayload(
 }) {
   final report = MergeReport();
   final remoteUpdated = (remote['updated_at'] as num?)?.toInt() ?? 0;
+  final localUpdated = localUpdatedAtMs ?? local.syncUpdatedAtMs;
 
   Map<String, int> tombstones(Object? raw) => {
         for (final e in ((raw as Map?) ?? const {}).entries)
@@ -103,14 +112,19 @@ MergeReport mergeSyncPayload(
       };
   final remoteDelNodes = tombstones(remote['deletedNodeKeys']);
   final remoteDelSubs = tombstones(remote['deletedSubUrls']);
-  // 墓碑并集（取较新时间）。
+  // 只有新于本地最后变更的墓碑才有权删除本地条目；旧墓碑
+  // （本地其后重新添加/修改过）一律忽略且不并入本地墓碑表，
+  // 否则上传包会同时带节点+墓碑，别的设备合并时又把节点删掉。
+  bool tombstoneWins(int deletedAt) => deletedAt > localUpdated;
   for (final e in remoteDelNodes.entries) {
-    if (e.value > (local.deletedNodeKeys[e.key] ?? 0)) {
+    if (tombstoneWins(e.value) &&
+        e.value > (local.deletedNodeKeys[e.key] ?? 0)) {
       local.deletedNodeKeys[e.key] = e.value;
     }
   }
   for (final e in remoteDelSubs.entries) {
-    if (e.value > (local.deletedSubUrls[e.key] ?? 0)) {
+    if (tombstoneWins(e.value) &&
+        e.value > (local.deletedSubUrls[e.key] ?? 0)) {
       local.deletedSubUrls[e.key] = e.value;
     }
   }
@@ -145,9 +159,15 @@ MergeReport mergeSyncPayload(
   final beforeNodes = byKey.length;
   local.nodes = [
     for (final n in byKey.values)
-      if (!remoteDelNodes.containsKey(n.stableKey)) n,
+      if (!(remoteDelNodes[n.stableKey] != null &&
+          tombstoneWins(remoteDelNodes[n.stableKey]!)))
+        n,
   ];
   report.removedNodes = beforeNodes - local.nodes.length;
+  // 存活节点清掉对应墓碑（含本地旧墓碑），上传包不再自相矛盾。
+  for (final n in local.nodes) {
+    local.deletedNodeKeys.remove(n.stableKey);
+  }
 
   // 订阅合并。
   final subByUrl = <String, SubscriptionInfo>{
@@ -176,12 +196,17 @@ MergeReport mergeSyncPayload(
     }
     local.deletedSubUrls.remove(sub.url);
   }
+  final beforeSubs = subByUrl.length;
   local.subscriptions = [
     for (final s in subByUrl.values)
-      if (!remoteDelSubs.containsKey(s.url)) s,
+      if (!(remoteDelSubs[s.url] != null &&
+          tombstoneWins(remoteDelSubs[s.url]!)))
+        s,
   ];
-  report.removedSubs =
-      remoteDelSubs.keys.where(subByUrl.containsKey).length;
+  report.removedSubs = beforeSubs - local.subscriptions.length;
+  for (final s in local.subscriptions) {
+    local.deletedSubUrls.remove(s.url);
+  }
 
   // 改名覆盖层并集，本地优先。
   final remoteNames = (remote['customNodeNames'] as Map?) ?? const {};
@@ -189,9 +214,16 @@ MergeReport mergeSyncPayload(
     local.customNodeNames.putIfAbsent('${e.key}', () => '${e.value}');
   }
 
-  // 设置整段 LWW。
-  final localUpdated = localUpdatedAtMs ?? local.syncUpdatedAtMs;
-  if (remoteUpdated > localUpdated) {
+  // 设置整段 LWW。云端空包（首次同步/云端被清）不覆盖本地
+  // 非空数据：以本地为准，随后上传把云端补齐。
+  final remoteEmpty = (remote['nodes'] as List? ?? const []).isEmpty &&
+      (remote['subscriptions'] as List? ?? const []).isEmpty &&
+      (remote['groups'] as List? ?? const []).isEmpty &&
+      (remote['customRules'] as List? ?? const []).isEmpty;
+  final localHasData = local.nodes.isNotEmpty ||
+      local.subscriptions.isNotEmpty ||
+      local.customRules.isNotEmpty;
+  if (remoteUpdated > localUpdated && !(remoteEmpty && localHasData)) {
     if (remote['settings'] is Map) {
       applySyncableSettings(
           local.settings, (remote['settings'] as Map).cast<String, dynamic>());
@@ -216,7 +248,9 @@ MergeReport mergeSyncPayload(
         } catch (_) {}
       }
     }
-    local.customRules = rules;
+    if (rules.isNotEmpty || local.customRules.isEmpty) {
+      local.customRules = rules;
+    }
     local.syncUpdatedAtMs = remoteUpdated;
     report.settingsApplied = true;
   }
@@ -267,8 +301,8 @@ AppState importEncryptedBackup(String text, String passphrase) {
   if (iterations < 100000 || iterations > 5000000) {
     throw const FormatException('备份 KDF 参数异常，拒绝导入');
   }
-  final keys =
-      deriveKeys(passphrase, unb64(kdf['salt'] as String), iterations: iterations);
+  final keys = deriveKeys(passphrase, unb64(kdf['salt'] as String),
+      iterations: iterations);
   final pt = aes256GcmDecrypt(
     keys.kek,
     unb64(map['iv'] as String),
@@ -354,7 +388,7 @@ class SyncClient {
         _uri(path),
         {
           'Content-Type': 'application/json',
-          'User-Agent': 'cnm13/0.8.2',
+          'User-Agent': 'cnm13/0.8.3',
           if (token != null) 'Authorization': 'Bearer $token',
         },
         body == null ? null : jsonEncode(body),
@@ -530,7 +564,24 @@ Future<MergeReport> performSync({
     if (ciphertext != null && ciphertext.isNotEmpty) {
       final plain = decryptSyncBlob(account.masterKey, ciphertext);
       final remote = (jsonDecode(plain) as Map).cast<String, dynamic>();
+      // 清零保险：合并前本地有节点、合并后变 0 且云端包里
+      // 本来就没有节点（空包/旧墓碑）时，判定云端异常，
+      // 恢复本地节点并在本次上传时回传修复，绝不让同步把
+      // 用户节点清零。云端有节点时的合法墓碑删除不受影响。
+      final preNodes = List<ProxyNode>.of(state.nodes);
+      final preSubs = List<SubscriptionInfo>.of(state.subscriptions);
       final r = mergeSyncPayload(state, remote);
+      final remoteNodeCount = (remote['nodes'] as List? ?? const []).length;
+      if (preNodes.isNotEmpty && state.nodes.isEmpty && remoteNodeCount == 0) {
+        state.nodes = preNodes;
+        if (state.subscriptions.isEmpty) state.subscriptions = preSubs;
+        for (final n in state.nodes) {
+          state.deletedNodeKeys.remove(n.stableKey);
+        }
+        r.guardRestoredNodes = preNodes.length;
+        r.removedNodes = 0;
+      }
+      report.guardRestoredNodes += r.guardRestoredNodes;
       // 409 重试时累计报告，不被第二轮空合并覆盖。
       report.addedNodes += r.addedNodes;
       report.removedNodes += r.removedNodes;

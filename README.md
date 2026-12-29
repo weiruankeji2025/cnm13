@@ -6,7 +6,7 @@
 双核心：开源 [sing-box](https://github.com/SagerNet/sing-box)（GPL-3.0，默认）+
 [Xray-core](https://github.com/XTLS/Xray-core)（MPL-2.0，Windows 第二核心，设置里切换），均保留署名。界面与代码为自有实现，不照搬任何现有客户端。
 
-> 状态：v0.8.2（账号同步 405 修复：同步接口改走 /index.php/wp-json/，根路径 PUT/DELETE 被 nginx 拦截；托盘修复/Xray 双核心与此前全部功能保留）。核心单测 143/143。Windows 内置 sing-box+Xray 双子进程、Android libbox+VpnService（只有 sing-box）；后续完善路线图见 dist/ROADMAP.md。
+> 状态：v0.8.3（同步防丢数据：旧墓碑不再删重新添加的节点、云端空包不覆盖本地、同步前自动备份可恢复；托盘改成熟插件 tray_manager+window_manager，单击恢复/右键菜单；Xray 双核心与此前全部功能保留）。核心单测 149/149。Windows 内置 sing-box+Xray 双子进程、Android libbox+VpnService（只有 sing-box）；后续完善路线图见 dist/ROADMAP.md。
 > 鸿蒙「卓易通」兼容说明：卓易通是鸿蒙上的安卓兼容容器，可尝试装 cnm13 安卓 arm64 包；据用户反馈，容器内 VPN 大概率只覆盖容器里的安卓应用，鸿蒙原生应用不走隧道。cnm13 安卓版真机与卓易通均未实测，不要当已验证可用；鸿蒙原生应用需等鸿蒙原生版（待华为开发者账号与 VPN 权限审核）。
 > 真实订阅节点连通与真机 VPN 待用户复测，不要当稳定版日常用。
 

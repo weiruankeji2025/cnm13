@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:cnm13_core/cnm13_core.dart' as core;
 import 'package:flutter/material.dart';
+import 'package:window_manager/window_manager.dart';
 
 import 'ui/home_page.dart';
 import 'ui/persistence.dart';
@@ -16,6 +17,13 @@ Future<void> main() async {
     exit(0);
   }
   WidgetsFlutterBinding.ensureInitialized();
+  // window_manager（托盘版窗口显隐/关窗拦截）须在 runApp 前初始化；
+  // 失败不阻塞启动，托盘不可用时关窗走正常退出。
+  if (Platform.isWindows) {
+    try {
+      await windowManager.ensureInitialized();
+    } catch (_) {}
+  }
   // 启动恢复持久化状态（节点/订阅/主题/模式/TUN/策略/链式/规则）；
   // 读不到或文件损坏（核心层会改名备份）时用默认状态，不假装恢复成功。
   final storage = await resolveStateStorage();

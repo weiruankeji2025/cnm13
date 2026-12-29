@@ -1,0 +1,1 @@
+v0.8.3 Sync data-loss fix: stale tombstones no longer delete re-added nodes, empty cloud payload never wipes local data, automatic pre-sync backup with restore; tray rebuilt on mature plugins with click-to-restore and context menu.
