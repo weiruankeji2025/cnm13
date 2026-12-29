@@ -1,5 +1,22 @@
 # 更新日志
 
+## v0.8.0（2026-12-29）Xray 双核心（Windows）
+
+- Windows 内置 Xray-core 官方 v26.12.22（MPL-2.0，CI 校验 SHA256
+  后打包，geoip/geosite 随包），设置「代理核心」切换 sing-box/Xray，
+  默认 sing-box；核心选择设备专属、不同步。
+- XHTTP（含 extra/mode 解析与分享链接往返）、mKCP（seed/header）、
+  REALITY、Hysteria2（salamander 混淆）在 Xray 下可用；
+  TUIC/AnyTLS 仅 sing-box、XHTTP/mKCP 仅 Xray，选错核心明确提示切换。
+- Xray 配置生成 flat settings（v26.12.22 已移除 vnext/servers 嵌套），
+  策略组自动选择走 balancer leastPing+observatory，链式走
+  sockopt.dialerProxy，自定义分流/四模式对齐，流量走 Stats API，
+  真实延迟经代理 HTTP 探测；系统代理/托盘/热键/账号同步不回退。
+- 安卓暂只有 sing-box（官方安卓 Xray 包体积与 W^X 执行限制，
+  需 libv2ray 构建链），选 Xray 时安卓连接提示切回。
+- 核心单测 140/140（新增 Xray 配置/解析/统计 14 项）；生成器输出
+  8 份配置经官方 Xray v26.12.22 二进制 run -test 全部通过。
+
 ## v0.7.0（2026-12-29）账号登录与节点同步
 
 - 设置页新增「账号与同步」：注册（邮箱验证）/登录/退出/立即同步，

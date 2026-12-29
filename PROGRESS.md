@@ -1,5 +1,18 @@
 # cnm13 第一期进度
 
+## 2026-12-29 v0.8.0 Xray 双核心（路线图第 2 项）
+- Windows 内置 Xray-core 官方 v26.12.22（SHA256 与官方 .dgst 核对），
+  设置切换核心（默认 sing-box，设备专属不同步）；XHTTP/mKCP/REALITY/
+  Hysteria2 在 Xray 下可用，TUIC/AnyTLS 仅 sing-box，选错明确提示。
+- 核心层 xray_config.dart（flat settings/balancer/dialerProxy/Stats API）
+  + XrayProcess；节点模型加 extra/transportMode/seed 并解析分享链接。
+- 安卓评估结论：官方安卓包 35MB 可执行文件+10MB geo，W^X 限制需
+  libv2ray gomobile 链，APK 已 96MB，本版 Windows 先行、安卓提示切回。
+- 验证：核心单测 140/140；8 份生成配置经官方 Xray 二进制 run -test
+  全过；XrayProcess 启动/统计查询本机实测通。
+- 未测：Windows 真机 Xray 连接/系统代理/托盘热键下切换核心、
+  真实 XHTTP/mKCP 节点连通。
+
 ## 2026-12-29 v0.7.0 账号登录与节点同步（路线图第 7 项，用户拍板插队）
 - 拍板：开放注册+邮箱验证+限流、恢复码强制、节点/订阅/设置同步。
 - 核心层 sync_crypto.dart（SHA-256/PBKDF2/AES-256-GCM 纯 Dart，

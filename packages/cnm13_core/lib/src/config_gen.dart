@@ -416,13 +416,13 @@ Map<String, dynamic> _outbound(ProxyNode n, ConfigOptions options) {
         if (n.path != null && n.path!.isNotEmpty) 'path': n.path,
       };
     case 'kcp':
-      throw ArgumentError('节点「${n.name}」使用 mKCP 传输，sing-box 核心不支持，无法连接。');
+      throw ArgumentError('节点「${n.name}」使用 mKCP 传输，sing-box 核心不支持，请在设置里切换到 Xray 核心（Windows）再连接。');
     case 'xhttp':
     case 'splithttp':
       // sing-box 1.14.12 check 实测 unknown transport type: xhttp，
       // 这是 Xray 专有传输，明确报错不装能连。
       throw ArgumentError(
-          '节点「${n.name}」使用 XHTTP 传输，这是 Xray 专有协议，sing-box 核心不支持，无法连接（换 ws/grpc 节点）。');
+          '节点「${n.name}」使用 XHTTP 传输，这是 Xray 专有协议，sing-box 核心不支持，请在设置里切换到 Xray 核心（Windows）再连接。');
     case 'tcp':
     case null:
     case '':

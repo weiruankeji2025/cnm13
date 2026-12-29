@@ -22,6 +22,7 @@ const Set<String> kDeviceOnlySettings = {
   'closeToTray',
   'hotkeyEnabled',
   'hotkeySpec',
+  'coreKind', // 安卓只有 sing-box，核心选择不同步
 };
 
 Map<String, dynamic> syncableSettings(AppSettings s) => {
@@ -349,7 +350,7 @@ class SyncClient {
         _uri(path),
         {
           'Content-Type': 'application/json',
-          'User-Agent': 'cnm13/0.7.0',
+          'User-Agent': 'cnm13/0.8.0',
           if (token != null) 'Authorization': 'Bearer $token',
         },
         body == null ? null : jsonEncode(body),

@@ -1,11 +1,12 @@
-/// UI 与 sing-box 核心之间的真实接口层（v0.3.0）。
+/// UI 与代理核心之间的真实接口层（v0.3.0，v0.8.0 双核心）。
 ///
-/// - Windows/Linux/macOS：内置 sing-box 二进制子进程
-///   （cnm13_core 的 SingBoxProcess），配置校验不过不启动；
-/// - Android：MethodChannel -> Kotlin VpnService + libbox；
+/// - Windows/Linux/macOS：内置核心二进制子进程（sing-box 默认 /
+///   Xray 第二核心，设置里切换），配置校验不过不启动；
+/// - Android：MethodChannel -> Kotlin VpnService + libbox（只有 sing-box，
+///   选 Xray 时明确报错提示切回）；
 /// - iOS/鸿蒙：未接入，连接时明确报错，不静默假装成功。
 ///
-/// 核心为 sing-box（GPL-3.0，https://github.com/SagerNet/sing-box）。
+/// 核心 sing-box（GPL-3.0）+ Xray-core（MPL-2.0）。
 library;
 
 import 'dart:async';
@@ -185,7 +186,13 @@ class RealCoreBridge implements CoreBridge {
   bool _tun = false;
   NodeItem? _current;
   ConnectRequest? _currentRequest;
-  core.SingBoxProcess? _process;
+  core.CoreProcess? _process;
+
+  /// 当前连接实际用的核心（流量/延迟统计路径按它分流）。
+  core.CoreKind _activeCore = core.CoreKind.singBox;
+  core.CoreKind get activeCore => _activeCore;
+  DateTime? _xrayTrafficAt;
+  TrafficStats? _xrayTrafficCache;
   final List<String> _recentLogs = [];
   @override
   List<String> get logs => List.unmodifiable(_recentLogs);
@@ -226,7 +233,7 @@ class RealCoreBridge implements CoreBridge {
   /// 订阅拉取等普通请求。
   HttpClient get _httpClient => _httpClientInstance ??= HttpClient()
     ..connectionTimeout = const Duration(seconds: 15)
-    ..userAgent = 'cnm13/0.7.0';
+    ..userAgent = 'cnm13/0.8.0';
 
   // /traffic 流式累计（见 traffic()）。
   StreamSubscription<String>? _trafficSub;
@@ -271,11 +278,12 @@ class RealCoreBridge implements CoreBridge {
   bool get _isDesktop =>
       Platform.isWindows || Platform.isLinux || Platform.isMacOS;
 
-  String _locateBinary() {
-    final exeName = Platform.isWindows ? 'sing-box.exe' : 'sing-box';
+  String _locateBinary(core.CoreKind kind) {
+    final base = kind == core.CoreKind.xray ? 'xray' : 'sing-box';
+    final exeName = Platform.isWindows ? '$base.exe' : base;
+    final envKey = kind == core.CoreKind.xray ? 'CNM13_XRAY' : 'CNM13_SINGBOX';
     final candidates = <String>[
-      if (Platform.environment['CNM13_SINGBOX'] != null)
-        Platform.environment['CNM13_SINGBOX']!,
+      if (Platform.environment[envKey] != null) Platform.environment[envKey]!,
       '${File(Platform.resolvedExecutable).parent.path}${Platform.pathSeparator}$exeName',
       '${Directory.current.path}${Platform.pathSeparator}$exeName',
       exeName, // PATH
@@ -328,7 +336,27 @@ class RealCoreBridge implements CoreBridge {
       }
     }
     try {
-      final generated = core.generateSingBoxConfig(
+      final generated = _settings.coreKind == core.CoreKind.xray
+          ? core.generateXrayConfig(
+              coreNodes,
+              node.coreNode?.id,
+              _mode.coreMode,
+              options: core.ConfigOptions(
+                mixedPort: _mixedPort,
+                allowLan: _settings.allowLan,
+                sniff: _settings.sniff,
+                udpEnabled: _settings.udpEnabled,
+                remoteDnsServer: _settings.remoteDnsServer,
+                localDnsServer: _settings.localDnsServer,
+                dnsStrategy: _settings.dnsStrategy,
+                logLevel: _settings.logLevel,
+              ),
+              groups: request?.groups ?? const [],
+              activeGroupId: request?.activeGroupId,
+              chain: request?.chain,
+              customRules: request?.customRules ?? const [],
+            )
+          : core.generateSingBoxConfig(
         coreNodes,
         node.coreNode?.id,
         _mode.coreMode,
@@ -369,6 +397,11 @@ class RealCoreBridge implements CoreBridge {
       throw CoreException('没有可连接的节点，请先导入订阅或添加节点。');
     }
     if (Platform.isAndroid || Platform.isIOS) {
+      if (_settings.coreKind == core.CoreKind.xray) {
+        throw CoreException(
+          'Xray 核心目前只有 Windows 版，安卓请在设置里切换回 sing-box 核心再连接。',
+        );
+      }
       final config = _configFor(node, tun: true, request: request);
       try {
         await _channel.invokeMethod('start', {
@@ -392,16 +425,23 @@ class RealCoreBridge implements CoreBridge {
         '${Platform.operatingSystem} 核心尚未接入（待开发者账号/权限审核），无法连接。',
       );
     }
-    final binary = _locateBinary();
-    final process = core.SingBoxProcess(binaryPath: binary);
+    final kind = _settings.coreKind;
+    if (kind == core.CoreKind.xray && _tun) {
+      throw CoreException('Xray 核心暂不支持 TUN 模式，请关 TUN 或切换回 sing-box 核心。');
+    }
+    final binary = _locateBinary(kind);
+    final core.CoreProcess process = kind == core.CoreKind.xray
+        ? core.XrayProcess(binaryPath: binary)
+        : core.SingBoxProcess(binaryPath: binary);
     final version = await process.version();
     if (version == null) {
       throw CoreException(
-        '找不到 sing-box 核心（$binary）。请确认安装包完整，或把 sing-box 放到程序目录。',
+        '找不到 ${kind.label} 核心（$binary）。请确认安装包完整，或把核心程序放到程序目录。',
       );
     }
     final configPath =
-        '${_configDir().path}${Platform.pathSeparator}config.json';
+        '${_configDir().path}${Platform.pathSeparator}'
+        '${kind == core.CoreKind.xray ? 'xray-config.json' : 'config.json'}';
     final config = _configFor(node, tun: _tun, request: request);
     final (ok, out) = await process.writeAndCheck(configPath, config);
     if (!ok) {
@@ -422,18 +462,25 @@ class RealCoreBridge implements CoreBridge {
       _current = null;
       _currentRequest = null;
       throw CoreException(
-        'sing-box 启动失败。最近日志：\n${_recentLogs.take(5).join('\n')}',
+        '${kind.label} 启动失败。最近日志：\n${_recentLogs.take(5).join('\n')}',
       );
     }
     _process = process;
-    // 等 Clash API 就绪，确认核心真起来了再报已连接。
+    _activeCore = kind;
+    _xrayTrafficCache = null;
+    _xrayTrafficAt = null;
+    // 等核心 API/入站就绪，确认核心真起来了再报已连接。
+    // sing-box 查 Clash API /version；Xray 查 Stats API。
     for (var i = 0; i < 25; i++) {
       if (!process.isRunning) {
         throw CoreException(
-          'sing-box 启动后退出。最近日志：\n${_recentLogs.take(5).join('\n')}',
+          '${kind.label} 启动后退出。最近日志：\n${_recentLogs.take(5).join('\n')}',
         );
       }
-      if (await _clashVersion() != null) {
+      final ready = kind == core.CoreKind.xray
+          ? await (process as core.XrayProcess).queryTraffic() != null
+          : await _clashVersion() != null;
+      if (ready) {
         _current = node;
         _currentRequest = request;
         _resetTraffic();
@@ -447,7 +494,7 @@ class RealCoreBridge implements CoreBridge {
     _current = null;
     _currentRequest = null;
     throw CoreException(
-      'sing-box 启动超时（Clash API 未就绪）。最近日志：\n${_recentLogs.take(5).join('\n')}',
+      '${kind.label} 启动超时（核心 API 未就绪）。最近日志：\n${_recentLogs.take(5).join('\n')}',
     );
   }
 
@@ -691,6 +738,25 @@ class RealCoreBridge implements CoreBridge {
   @override
   Future<TrafficStats?> traffic() async {
     if (_current == null) return null;
+    if (_activeCore == core.CoreKind.xray) {
+      // Xray 无 Clash API：Stats API 子命令查询累计值，1.5 秒缓存
+      // 避免 UI 每秒刷新都 spawn 一次进程。
+      final now = DateTime.now();
+      if (_xrayTrafficCache != null &&
+          _xrayTrafficAt != null &&
+          now.difference(_xrayTrafficAt!) <
+              const Duration(milliseconds: 1500)) {
+        return _xrayTrafficCache;
+      }
+      final proc = _process;
+      if (proc is! core.XrayProcess) return null;
+      final result = await proc.queryTraffic();
+      if (result == null) return _xrayTrafficCache;
+      _xrayTrafficCache =
+          TrafficStats(upTotal: result.$1, downTotal: result.$2);
+      _xrayTrafficAt = now;
+      return _xrayTrafficCache;
+    }
     // Android 与桌面统一走核心 Clash API（127.0.0.1:9090）。
     unawaited(_ensureTrafficStream());
     if (_trafficLastLineAt != null) {
@@ -854,6 +920,24 @@ class RealCoreBridge implements CoreBridge {
   Future<int?> testRealLatency(NodeItem node) async {
     final tag = node.coreNode?.tag;
     if (tag == null || _current == null) return null;
+    if (_activeCore == core.CoreKind.xray) {
+      // Xray 无 Clash delay 接口：经本地代理真请求 generate_204 计时，
+      // 测的是当前出口的真实延迟（与 sing-box outbound 探测口径接近）。
+      final sw = Stopwatch()..start();
+      try {
+        final req = await _proxyClient
+            .getUrl(Uri.parse('https://www.gstatic.com/generate_204'))
+            .timeout(const Duration(seconds: 8));
+        final resp = await req.close().timeout(const Duration(seconds: 8));
+        await resp.drain<void>();
+        sw.stop();
+        return resp.statusCode >= 200 && resp.statusCode < 400
+            ? sw.elapsedMilliseconds
+            : null;
+      } catch (_) {
+        return null;
+      }
+    }
     try {
       final uri = Uri.parse(
           'http://127.0.0.1:$_clashPort/proxies/${Uri.encodeComponent(tag)}/delay'
@@ -893,7 +977,9 @@ class RealCoreBridge implements CoreBridge {
   @override
   Future<List<String>> diagnose({required bool connected}) async {
     final lines = <String>[];
-    lines.add(connected ? '✓ 核心状态：已连接 ${_current?.name ?? ''}' : '✗ 核心状态：未连接');
+    lines.add(connected
+        ? '✓ 核心状态：${_activeCore.label} 已连接 ${_current?.name ?? ''}'
+        : '✗ 核心状态：未连接（设置核心 ${_settings.coreKind.label}）');
     // 本地代理端口
     try {
       final socket = await Socket.connect('127.0.0.1', _mixedPort,

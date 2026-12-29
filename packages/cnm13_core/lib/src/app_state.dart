@@ -86,6 +86,10 @@ class AppSettings {
   NodeSortMode nodeSort;
   String logLevel; // warn / info / debug
 
+  /// 代理核心（v0.8.0 双核心）：sing-box 默认 / Xray（Windows 先行）。
+  /// 设备专属、不同步：安卓只有 sing-box，同步过去会连不上。
+  CoreKind coreKind;
+
   /// 关闭窗口最小化到托盘（Windows，v0.6.0）；托盘不可用时自动失效走退出。
   bool closeToTray;
 
@@ -109,6 +113,7 @@ class AppSettings {
     this.tlsFragment = false,
     this.nodeSort = NodeSortMode.defaultOrder,
     this.logLevel = 'warn',
+    this.coreKind = CoreKind.singBox,
     this.closeToTray = true,
     this.hotkeyEnabled = true,
     this.hotkeySpec = 'Ctrl+Shift+P',
@@ -154,6 +159,7 @@ class AppSettings {
         'tlsFragment': tlsFragment,
         'nodeSort': nodeSort.name,
         'logLevel': logLevel,
+        'coreKind': coreKind.name,
         'closeToTray': closeToTray,
         'hotkeyEnabled': hotkeyEnabled,
         'hotkeySpec': hotkeySpec,
@@ -178,6 +184,7 @@ class AppSettings {
         nodeSort: NodeSortMode.values.asNameMap()[j['nodeSort']] ??
             NodeSortMode.defaultOrder,
         logLevel: j['logLevel'] as String? ?? 'warn',
+        coreKind: CoreKind.values.asNameMap()[j['coreKind']] ?? CoreKind.singBox,
         closeToTray: j['closeToTray'] as bool? ?? true,
         hotkeyEnabled: j['hotkeyEnabled'] as bool? ?? true,
         // 旧存档无此字段或规格已损坏时回退默认，不让坏规格卡启动。

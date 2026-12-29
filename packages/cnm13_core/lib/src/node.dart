@@ -15,6 +15,17 @@ enum Protocol {
 
 enum ProxyMode { global, bypassCn, rule, direct }
 
+/// 代理核心（v0.8.0 双核心）：sing-box 默认，Xray 为第二核心。
+/// Xray 先行 Windows 桌面端；安卓仍 sing-box（libbox），
+/// 选 Xray 时安卓连接明确报错提示切回，不假装可用。
+enum CoreKind {
+  singBox('sing-box'),
+  xray('Xray');
+
+  const CoreKind(this.label);
+  final String label;
+}
+
 class ProxyNode {
   String id;
   String name;
@@ -43,7 +54,10 @@ class ProxyNode {
   String? localAddress;
   int? alterId;
   String? security; // vmess scy: auto/aes-128-gcm/chacha20-poly1305/none/zero
-  String? headerType; // vmess type: none/http（tcp 伪装头）
+  String? headerType; // vmess type: none/http（tcp 伪装头）；kcp header type
+  String? extra; // xhttp extra（原始 JSON 文本，Xray 核心用）
+  String? transportMode; // xhttp mode: auto/stream-one/stream-up/packet-up
+  String? seed; // mKCP seed（Xray 核心用）
   String? group;
   int? latencyMs;
   bool favorite;
@@ -77,6 +91,9 @@ class ProxyNode {
     this.alterId,
     this.security,
     this.headerType,
+    this.extra,
+    this.transportMode,
+    this.seed,
     this.group,
     this.latencyMs,
     this.favorite = false,
@@ -116,6 +133,9 @@ class ProxyNode {
         'alterId': alterId,
         'security': security,
         'headerType': headerType,
+        'extra': extra,
+        'transportMode': transportMode,
+        'seed': seed,
         'group': group,
         'latencyMs': latencyMs,
         'favorite': favorite,
@@ -150,6 +170,9 @@ class ProxyNode {
         alterId: (j['alterId'] as num?)?.toInt(),
         security: j['security'] as String?,
         headerType: j['headerType'] as String?,
+        extra: j['extra'] as String?,
+        transportMode: j['transportMode'] as String?,
+        seed: j['seed'] as String?,
         group: j['group'] as String?,
         latencyMs: (j['latencyMs'] as num?)?.toInt(),
         favorite: j['favorite'] as bool? ?? false,
@@ -194,6 +217,9 @@ class ProxyNode {
       '${alterId ?? ''}',
       security ?? '',
       headerType ?? '',
+      extra ?? '',
+      transportMode ?? '',
+      seed ?? '',
       group ?? '',
     ];
     // FNV-1a 32 位双路（不同初值），拼成 16 位 hex，避免引入 crypto 依赖。
@@ -263,6 +289,10 @@ class ProxyNode {
           'sid': shortId,
           'alpn': alpn,
           'allowInsecure': insecure ? '1' : null,
+          'extra': extra,
+          'mode': transportMode,
+          'seed': seed,
+          'headerType': headerType,
         });
         return 'vless://${enc(uuid)}@$hostPort${query(params)}#$frag';
       case Protocol.trojan:

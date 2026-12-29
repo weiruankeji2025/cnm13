@@ -1,0 +1,1 @@
+v0.8.0 Xray 双核心（Windows）：设置切换 sing-box/Xray，XHTTP/mKCP/REALITY 节点可用，选错核心明确提示；安卓保持 sing-box。此前全部功能保留。

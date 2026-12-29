@@ -360,7 +360,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _checkUpdate({bool silent = false}) async {
-    final result = await _bridge.checkUpdate('0.7.0');
+    final result = await _bridge.checkUpdate('0.8.0');
     if (!mounted) return;
     if (result == null) {
       if (!silent) _showMessage('已是最新版（或检查更新失败，网络不通时稍后再试）');
@@ -912,7 +912,7 @@ class _HomePageState extends State<HomePage> {
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 8, 8, 16),
               child: Text(
-                'sing-box\nv1.14.12\ncnm13 v0.7.0',
+                'sing-box v1.14.12\nXray v26.12.22\ncnm13 v0.8.0',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant),
               ),
@@ -2921,7 +2921,7 @@ class _HomePageState extends State<HomePage> {
     await showDialog<void>(
       context: context,
       builder: (_) => AlertDialog(
-        title: const Text('核心配置（sing-box JSON）'),
+        title: const Text('核心配置 JSON'),
         content: SizedBox(
           width: 640,
           child: SingleChildScrollView(
@@ -3179,6 +3179,47 @@ class _HomePageState extends State<HomePage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              const Text('代理核心',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              ListTile(
+                title: const Text('核心选择'),
+                subtitle: Text(settings.coreKind == core.CoreKind.xray
+                    ? 'Xray：支持 XHTTP/mKCP/REALITY（Windows）；TUIC/AnyTLS 不支持'
+                    : 'sing-box：默认核心，全协议支持；XHTTP/mKCP 需切 Xray'),
+                trailing: DropdownButton<core.CoreKind>(
+                  value: settings.coreKind,
+                  items: const [
+                    DropdownMenuItem(
+                        value: core.CoreKind.singBox, child: Text('sing-box')),
+                    DropdownMenuItem(
+                        value: core.CoreKind.xray, child: Text('Xray')),
+                  ],
+                  onChanged: (v) async {
+                    if (v == null) return;
+                    setState(() => settings.coreKind = v);
+                    await _saveSettings('核心已切换为 ${v.label}', reconnect: true);
+                  },
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16),
+                child: Text(
+                  '安卓只有 sing-box 核心，选 Xray 时安卓连接会提示切回；'
+                  '核心选择是设备专属设置，不参与账号同步。',
+                  style: TextStyle(fontSize: 12),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(height: 12),
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
               const Text('高级',
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
               switchTile(
@@ -3288,7 +3329,7 @@ class _HomePageState extends State<HomePage> {
               }),
               ListTile(
                 title: const Text('立即检查更新'),
-                subtitle: const Text('当前 v0.7.0'),
+                subtitle: const Text('当前 v0.8.0'),
                 trailing: const Icon(Icons.system_update_outlined),
                 onTap: () => _checkUpdate(),
               ),
@@ -3394,8 +3435,8 @@ class _HomePageState extends State<HomePage> {
               ),
               const SizedBox(height: 8),
               Text(
-                'cnm13 v0.7.0 · 威软科技多核心代理客户端\n'
-                '核心 sing-box（GPL-3.0）\n'
+                'cnm13 v0.8.0 · 威软科技多核心代理客户端\n'
+                '核心 sing-box（GPL-3.0）+ Xray-core（MPL-2.0，Windows）\n'
                 '不内置节点、不卖节点，请自备订阅或节点链接。',
                 style: TextStyle(
                   fontSize: 12,

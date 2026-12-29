@@ -1,0 +1,1 @@
+v0.8.0 Xray dual core (Windows): switch sing-box/Xray in Settings, XHTTP/mKCP/REALITY nodes supported, clear prompts on wrong core; Android stays on sing-box. All previous features kept.

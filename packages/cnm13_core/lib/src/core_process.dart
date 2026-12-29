@@ -2,17 +2,33 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-/// sing-box 子进程调用接口（Windows/Linux/macOS 桌面端先行）。
+/// 核心子进程调用接口（Windows/Linux/macOS 桌面端先行）。
 ///
-/// 核心为 sing-box（GPL-3.0，https://github.com/SagerNet/sing-box），
-/// 本类只负责定位二进制、校验配置、启停进程，不内置核心二进制；
+/// 双核心（v0.8.0）：sing-box（GPL-3.0，https://github.com/SagerNet/sing-box）
+/// 与 Xray-core（MPL-2.0，https://github.com/XTLS/Xray-core）。
+/// 本文件只负责定位二进制、校验配置、启停进程，不内置核心二进制；
 /// Android/iOS/鸿蒙需走各自 VPN 框架 + libbox，不在此实现。
 /// 未真机测通前，不得据此宣称连接可用。
-class SingBoxProcess {
-  SingBoxProcess({this.binaryPath = 'sing-box'});
+abstract class CoreProcess {
+  CoreProcess({required this.binaryPath});
 
-  /// sing-box 可执行文件路径或 PATH 中的命令名。
+  /// 核心可执行文件路径或 PATH 中的命令名。
   final String binaryPath;
+
+  /// 核心名（日志/报错用）。
+  String get coreName;
+
+  /// 校验命令参数。
+  List<String> checkArgsFor(String configPath);
+
+  /// 运行命令参数。
+  List<String> runArgsFor(String configPath);
+
+  /// 版本命令参数。
+  List<String> get versionArgs => const ['version'];
+
+  /// 子进程额外环境变量（如 Xray 的 XRAY_LOCATION_ASSET）。
+  Map<String, String>? get processEnvironment => null;
 
   Process? _process;
   final _logController = StreamController<String>.broadcast();
@@ -65,17 +81,10 @@ class SingBoxProcess {
     );
   }
 
-  /// 构造校验命令参数（纯函数，便于单测）。
-  static List<String> checkArgs(String configPath) =>
-      ['check', '-c', configPath];
-
-  /// 构造运行命令参数（纯函数，便于单测）。
-  static List<String> runArgs(String configPath) => ['run', '-c', configPath];
-
   /// 核心版本；二进制不存在时返回 null。
   Future<String?> version() async {
     try {
-      final r = await Process.run(binaryPath, ['version']);
+      final r = await Process.run(binaryPath, versionArgs);
       if (r.exitCode != 0) return null;
       return (r.stdout as String).trim().split('\n').first;
     } on ProcessException {
@@ -83,7 +92,7 @@ class SingBoxProcess {
     }
   }
 
-  /// 写配置到 [configPath] 并用 `sing-box check` 校验。
+  /// 写配置到 [configPath] 并用核心自带校验命令校验。
   /// 返回 (是否通过, 校验输出)。二进制缺失时通过=false 并说明。
   Future<(bool, String)> writeAndCheck(
       String configPath, Map<String, dynamic> config) async {
@@ -92,11 +101,11 @@ class SingBoxProcess {
     await file
         .writeAsString(const JsonEncoder.withIndent('  ').convert(config));
     try {
-      final r = await Process.run(binaryPath, checkArgs(configPath));
+      final r = await Process.run(binaryPath, checkArgsFor(configPath));
       final out = '${r.stdout}${r.stderr}'.trim();
       return (r.exitCode == 0, out);
     } on ProcessException catch (e) {
-      return (false, 'sing-box 二进制不可用: ${e.message}');
+      return (false, '$coreName 二进制不可用: ${e.message}');
     }
   }
 
@@ -111,13 +120,14 @@ class SingBoxProcess {
     await stop();
     try {
       if (!alreadyChecked) {
-        final check = await Process.run(binaryPath, checkArgs(configPath));
+        final check = await Process.run(binaryPath, checkArgsFor(configPath));
         if (check.exitCode != 0) {
           _logController.add('配置校验失败: ${check.stderr}');
           return false;
         }
       }
-      final p = await Process.start(binaryPath, runArgs(configPath));
+      final p = await Process.start(binaryPath, runArgsFor(configPath),
+          environment: processEnvironment);
       _process = p;
       p.stdout
           .transform(utf8.decoder)
@@ -128,12 +138,12 @@ class SingBoxProcess {
           .transform(const LineSplitter())
           .listen(_emitLog, onError: (_) {});
       unawaited(p.exitCode.then((code) {
-        _logController.add('sing-box 退出 code=$code');
+        _logController.add('$coreName 退出 code=$code');
         if (identical(_process, p)) _process = null;
       }));
       return true;
     } on ProcessException catch (e) {
-      _logController.add('sing-box 启动失败: ${e.message}');
+      _logController.add('$coreName 启动失败: ${e.message}');
       return false;
     }
   }
@@ -147,6 +157,100 @@ class SingBoxProcess {
         p.kill(ProcessSignal.sigkill);
         return -9;
       });
+    }
+  }
+}
+
+/// sing-box 子进程。
+class SingBoxProcess extends CoreProcess {
+  SingBoxProcess({super.binaryPath = 'sing-box'});
+
+  @override
+  String get coreName => 'sing-box';
+
+  /// 构造校验命令参数（纯函数，便于单测）。
+  static List<String> checkArgs(String configPath) =>
+      ['check', '-c', configPath];
+
+  /// 构造运行命令参数（纯函数，便于单测）。
+  static List<String> runArgs(String configPath) => ['run', '-c', configPath];
+
+  @override
+  List<String> checkArgsFor(String configPath) => checkArgs(configPath);
+
+  @override
+  List<String> runArgsFor(String configPath) => runArgs(configPath);
+}
+
+/// Xray-core 子进程（v0.8.0，Windows 先行）。
+///
+/// 校验用 `xray run -test -c`，运行用 `xray run -c`；
+/// 流量统计走 Stats API：`xray api statsquery` 查询
+/// outbound>>>proxy>>>traffic>>>uplink/downlink 累计值
+/// （官方 v26.12.22 本机实测：零值时 value 字段省略）。
+class XrayProcess extends CoreProcess {
+  XrayProcess({super.binaryPath = 'xray'});
+
+  @override
+  String get coreName => 'Xray';
+
+  static List<String> checkArgs(String configPath) =>
+      ['run', '-test', '-c', configPath];
+
+  static List<String> runArgs(String configPath) => ['run', '-c', configPath];
+
+  @override
+  List<String> checkArgsFor(String configPath) => checkArgs(configPath);
+
+  @override
+  List<String> runArgsFor(String configPath) => runArgs(configPath);
+
+  /// geosite/geoip 数据文件与 xray.exe 同目录随包分发，
+  /// 用 XRAY_LOCATION_ASSET 指过去，避免工作目录不同找不到 geo 文件
+  /// 导致绕过大陆/规则模式起不来。
+  @override
+  Map<String, String>? get processEnvironment {
+    final sep = Platform.pathSeparator;
+    final idx = binaryPath.lastIndexOf(sep);
+    if (idx <= 0) return null;
+    return {'XRAY_LOCATION_ASSET': binaryPath.substring(0, idx)};
+  }
+
+  /// 解析 statsquery 输出为 (上行累计, 下行累计)；解析失败返回 null。
+  /// 纯函数，便于单测。零值条目无 value 字段，按 0 处理。
+  static (int, int)? parseStatsQuery(String output) {
+    try {
+      final j = jsonDecode(output) as Map;
+      var up = 0;
+      var down = 0;
+      for (final e in (j['stat'] as List? ?? const [])) {
+        final m = e as Map;
+        final value = (m['value'] as num?)?.toInt() ?? 0;
+        if (m['name'] == 'outbound>>>proxy>>>traffic>>>uplink') up = value;
+        if (m['name'] == 'outbound>>>proxy>>>traffic>>>downlink') {
+          down = value;
+        }
+      }
+      return (up, down);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 查询 proxy outbound 累计流量；核心/API 不可用返回 null。
+  Future<(int, int)?> queryTraffic({int apiPort = 10085}) async {
+    try {
+      final r = await Process.run(binaryPath, [
+        'api',
+        'statsquery',
+        '--server=127.0.0.1:$apiPort',
+        '-pattern',
+        'outbound>>>proxy>>>traffic',
+      ]).timeout(const Duration(seconds: 3));
+      if (r.exitCode != 0) return null;
+      return parseStatsQuery(r.stdout as String);
+    } catch (_) {
+      return null;
     }
   }
 }

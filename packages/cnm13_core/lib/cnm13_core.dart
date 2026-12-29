@@ -1,6 +1,7 @@
 export 'src/node.dart';
 export 'src/parse.dart';
 export 'src/config_gen.dart';
+export 'src/xray_config.dart';
 export 'src/latency.dart';
 export 'src/core_process.dart';
 export 'src/policy.dart';

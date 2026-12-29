@@ -192,6 +192,10 @@ ProxyNode _uriNode(String s, Protocol proto, String? group) {
     obfs: q['obfs'],
     obfsPassword: q['obfs-password'],
     congestion: q['congestion_control'] ?? q['congestion'],
+    extra: q['extra'],
+    transportMode: q['mode'],
+    seed: q['seed'],
+    headerType: q['headerType'],
     group: group,
   );
 }
