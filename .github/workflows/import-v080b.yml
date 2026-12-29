@@ -1,0 +1,27 @@
+name: import-v080b
+on:
+  push:
+    paths: ['.github/workflows/import-v080b.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unzip and force-add dist build.yml
+        run: |
+          unzip -o cnm13-source-v0.8.0.zip
+          ls -la dist/v0.8.0/
+          rm -f cnm13-source-v0.8.0.zip
+          rm -f .github/workflows/import-v080b.yml
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git add -f dist/v0.8.0/build.yml
+          git status --short
+          git commit -m "chore: force-add dist/v0.8.0/build.yml (gitignored)" || echo "nothing to commit"
+          git push
