@@ -1,0 +1,39 @@
+name: release-v070
+on:
+  push:
+    paths:
+      - '.github/workflows/release-v070.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download build artifacts (run 52513685742)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p release-assets
+          gh run download 52513685742 --dir release-assets
+          find release-assets -type f -exec ls -lh {} \;
+      - name: Publish v0.7.0 release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create v0.7.0 \
+            release-assets/cnm13-windows-zip/cnm13-windows-x64.zip \
+            release-assets/cnm13-android-arm64-v8a/cnm13-android-arm64-v8a.apk \
+            release-assets/cnm13-android-armeabi-v7a/cnm13-android-armeabi-v7a.apk \
+            release-assets/cnm13-android-x86_64/cnm13-android-x86_64.apk \
+            --title "cnm13 v0.7.0 — 账号登录与节点零知识加密同步" \
+            --notes-file dist/v0.7.0/RELEASE-NOTES.md \
+            --latest
+      - name: Remove release workflow
+        run: |
+          git config user.name "weiruankeji2025"
+          git config user.email "cenvvv@gmail.com"
+          git rm .github/workflows/release-v070.yml
+          git commit -m "ci: remove release-v070 workflow after publish"
+          git push
