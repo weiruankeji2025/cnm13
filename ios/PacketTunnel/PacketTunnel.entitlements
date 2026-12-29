@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  cnm13 PacketTunnel 扩展 entitlements 片段。
+  用法：Xcode 新建 Network Extension target（Packet Tunnel）后，
+  给扩展 target 开启与 Runner 相同的两项能力；扩展的 App ID
+  （org.weiruan.cnm13.PacketTunnel）也要在开发者后台单独开启
+  Network Extensions + App Groups 并生成描述文件。
+  App Group 必须与 Runner 完全一致，否则扩展读不到 config.json。
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.developer.networking.networkextension</key>
+	<array>
+		<string>packet-tunnel-provider</string>
+	</array>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.org.weiruan.cnm13</string>
+	</array>
+</dict>
+</plist>

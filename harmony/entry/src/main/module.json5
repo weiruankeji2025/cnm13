@@ -33,15 +33,36 @@
         ]
       }
     ],
-    // 权限说明（骨架阶段仅声明普通权限）：
-    // - INTERNET：订阅拉取、测延迟、核心出站。
-    // - VPN 相关权限不在此随意声明：鸿蒙 VPN Kit 需华为开发者账号
-    //   实名 + VPN 权限资格审核，通过后按官方文档补
-    //   extensionAbilities（VPN 类型）与对应权限，第二期处理。
-    //   未获批前本应用无法建立 TUN、无法上架分发。
+    // VPN 扩展声明（骨架）：type "vpn" 的 ExtensionAbility，
+    // 系统授权后拉起建 TUN。硬约束：VPN 权限资格需华为开发者账号
+    // 实名 + 资质审核，未获批前本扩展不会被系统拉起、应用无法
+    // 上架/分发；sing-box 鸿蒙核心 .so 也未构建（见 README）。
+    // 字段（type 取值、exported 等）以 DevEco SDK 的 module.json5
+    // schema 为准核对，骨架阶段未经构建验证。
+    "extensionAbilities": [
+      {
+        "name": "Cnm13VpnExtensionAbility",
+        "srcEntry": "./ets/vpnextension/VpnExtensionAbility.ets",
+        "description": "$string:VpnExtension_desc",
+        "label": "$string:VpnExtension_label",
+        "type": "vpn",
+        "exported": false
+      }
+    ],
+    // 权限声明说明：
+    // - INTERNET：订阅拉取、核心出站（普通权限，直接声明）。
+    // - GET_NETWORK_INFO：读网络状态（切网感知、跟随系统相关
+    //   判定），普通权限，直接声明。
+    // - VPN 本身不是一条普通 permission：靠上面的 extensionAbilities
+    //   + 华为开发者账号 VPN 权限资格审核。不要在此编造
+    //   ohos.permission.VPN 之类的权限名，审核通过后按华为官方
+    //   文档补齐所需声明与签名 Profile。
     "requestPermissions": [
       {
         "name": "ohos.permission.INTERNET"
+      },
+      {
+        "name": "ohos.permission.GET_NETWORK_INFO"
       }
     ]
   }

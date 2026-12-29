@@ -1,32 +1,49 @@
 /**
- * cnm13 配置生成骨架：NodeConfig[] + 模式 → sing-box JSON 字符串。
+ * cnm13 鸿蒙端配置生成：NodeConfig[] + 模式 → sing-box JSON 字符串。
  *
- * 与 Dart 核心对齐的接口约定（四端同一设计、各自实现）：
- *   generateConfig(nodes, selectedNodeId, mode, options) -> string(JSON)
- * 单元测试应覆盖每种协议至少 1 例，并与 Dart 版共用测试用例。
+ * 字段口径与 Dart 核心 packages/cnm13_core/lib/src/config_gen.dart
+ * 逐项对齐（sing-box 1.14，四端同一设计、各自实现），2026-12-29
+ * 按 Dart 版已实测的字段补齐旧骨架的缺口：
+ * - dns 段（dns-remote https 经代理 / dns-local udp 本地）；
+ * - route.default_domain_resolver（sing-box 1.12+ 必填，缺了核心
+ *   拒绝启动）；
+ * - 远程规则集 geosite-cn / geoip-cn（绕过大陆/规则模式）+
+ *   geosite-category-ads-all（仅规则模式），经 http_clients
+ *   走代理下载；全局/直连不带规则集，避免核心启动先经代理拉
+ *   规则集、节点不通整机起不来（Dart 版 2026-12-29 实测 FATAL）；
+ * - WireGuard 走 endpoints（sing-box 1.11+ 不是 outbound）；
+ * - TUN inbound 带 address 172.19.0.1/30、stack mixed；
+ * - experimental.clash_api（流量统计）+ cache_file；
+ * - Hysteria2 obfs {type,password}、SOCKS version '5'；
+ * - 节点 tag 用完整 id 清洗后拼接（截断会撞 tag，核心拒绝启动）。
  *
- * 第一期状态：接口与主流字段映射已写，**未经 DevEco Studio 编译、
- * 未经 sing-box 核心校验**。规则集（geosite/geoip）文件路径、
- * TUN inbound 的 fd 传递方式在第二期接 VPN Kit 时定稿。
+ * 状态：**未经 DevEco Studio 编译、未经 sing-box 核心校验**
+ * （本机无鸿蒙 SDK）。逻辑层已用 Node 跑等价 TS 测试对拍字段，
+ * 但 ArkTS 严格模式的 Record/可选字段用法仍需在 DevEco 里核。
+ * TUN 的 fd 注入方式接 VPN Kit 核心时定稿（见 VpnCore.ets）。
  * sing-box 为 GPL-3.0，署名见 docs/ARCHITECTURE.md。
  */
 import {
   NodeConfig, ProtocolType, ProxyMode, RoutingRule, RuleAction,
 } from './NodeModel';
 
-/** 配置生成选项。 */
+/** 配置生成选项（与 Dart ConfigOptions 对应）。 */
 export interface ConfigGenOptions {
   /** 本地混合入站端口（socks+http），默认 2080。 */
   mixedPort?: number;
-  /** 是否生成 TUN 入站（鸿蒙端由 VPN Kit 提供 fd，第二期定稿）。 */
+  /** 是否生成 TUN 入站（鸿蒙端由 VPN Kit 建 TUN 后把 fd 交核心）。 */
   tunEnabled?: boolean;
-  tunMtu?: number;
-  /** 规则集文件目录（.srs），如应用沙箱 files/rules。 */
-  ruleSetDir?: string;
-  /** 自定义规则（第三期），按顺序优先于预置规则。 */
+  /** Clash API 监听端口（本机回环，流量统计用），默认 9090，0 关闭。 */
+  clashApiPort?: number;
+  /** 自定义规则，按顺序优先于预置规则（Dart 版暂无此项，鸿蒙先行）。 */
   customRules?: RoutingRule[];
   /** 日志级别：trace/debug/info/warn/error。 */
   logLevel?: string;
+  /**
+   * 已废弃：旧骨架用本地 .srs 规则集，现与 Dart 版统一走远程
+   * 规则集，此字段保留仅为兼容旧调用，传入会被忽略。
+   */
+  ruleSetDir?: string;
 }
 
 // ---- sing-box 配置结构（只声明本生成器用到的字段） ----
@@ -36,12 +53,37 @@ interface SbLog {
   timestamp: boolean;
 }
 
+interface SbClashApi {
+  external_controller: string;
+}
+
+interface SbCacheFile {
+  enabled: boolean;
+}
+
+interface SbExperimental {
+  clash_api: SbClashApi;
+  cache_file: SbCacheFile;
+}
+
+interface SbDnsServer {
+  type: string;
+  tag: string;
+  server: string;
+  detour?: string;
+}
+
+interface SbDns {
+  servers: SbDnsServer[];
+  final: string;
+}
+
 interface SbInbound {
   type: string;
   tag: string;
   listen?: string;
   listen_port?: number;
-  mtu?: number;
+  address?: string[];
   auto_route?: boolean;
   strict_route?: boolean;
   stack?: string;
@@ -74,11 +116,17 @@ interface SbTransport {
   service_name?: string;
 }
 
+interface SbObfs {
+  type: string;
+  password?: string;
+}
+
 interface SbOutbound {
   type: string;
   tag: string;
   server?: string;
   server_port?: number;
+  version?: string;       // socks
   uuid?: string;
   alter_id?: number;
   security?: string;
@@ -92,22 +140,42 @@ interface SbOutbound {
   udp_relay_mode?: string;
   up_mbps?: number;
   down_mbps?: number;
-  private_key?: string;
-  peer_public_key?: string;
-  pre_shared_key?: string;
-  local_address?: string[];
-  mtu?: number;
+  obfs?: SbObfs;
   tls?: SbTls;
   transport?: SbTransport;
   outbounds?: string[];   // selector 组
   default?: string;
 }
 
+interface SbWireGuardPeer {
+  address: string;
+  port: number;
+  public_key?: string;
+  pre_shared_key?: string;
+  allowed_ips: string[];
+}
+
+interface SbEndpoint {
+  type: string;
+  tag: string;
+  address?: string[];
+  private_key?: string;
+  mtu?: number;
+  peers: SbWireGuardPeer[];
+}
+
+interface SbHttpClient {
+  tag: string;
+  detour: string;
+}
+
 interface SbRuleSet {
   type: string;
   tag: string;
   format: string;
-  path: string;
+  url: string;
+  http_client: string;
+  update_interval: string;
 }
 
 interface SbRouteRule {
@@ -122,14 +190,20 @@ interface SbRouteRule {
 interface SbRoute {
   rules: SbRouteRule[];
   rule_set?: SbRuleSet[];
+  default_http_client?: string;
   final: string;
   auto_detect_interface: boolean;
+  default_domain_resolver: string;
 }
 
 interface SbConfig {
   log: SbLog;
+  experimental?: SbExperimental;
+  dns: SbDns;
   inbounds: SbInbound[];
   outbounds: SbOutbound[];
+  endpoints?: SbEndpoint[];
+  http_clients?: SbHttpClient[];
   route: SbRoute;
 }
 
@@ -138,19 +212,24 @@ export const TAG_PROXY: string = 'proxy';
 export const TAG_DIRECT: string = 'direct';
 export const TAG_BLOCK: string = 'block';
 
-/** 节点 tag：node-<id 前 8 位>，保证唯一且不含特殊字符。 */
+/**
+ * 节点 tag：node-<完整 id 清洗>。必须全 id 参与，截断会让同批
+ * 导入的时间戳 id 撞 tag、核心直接拒绝启动（Dart 版实测结论）。
+ */
 export function nodeTag(node: NodeConfig): string {
-  return 'node-' + node.id.substring(0, 8);
+  return 'node-' + node.id.replace(/[^A-Za-z0-9_-]/g, '_');
 }
 
 function buildTls(node: NodeConfig): SbTls | undefined {
   if (node.tls === undefined || !node.tls.enabled) {
     return undefined;
   }
-  const tls: SbTls = { enabled: true };
-  tls.server_name = node.tls.serverName;
-  tls.insecure = node.tls.insecure;
-  tls.alpn = node.tls.alpn;
+  const tls: SbTls = {
+    enabled: true,
+    server_name: node.tls.serverName,
+    insecure: node.tls.insecure ?? false,
+    alpn: node.tls.alpn,
+  };
   if (node.tls.utlsFingerprint !== undefined) {
     tls.utls = { enabled: true, fingerprint: node.tls.utlsFingerprint };
   }
@@ -158,7 +237,7 @@ function buildTls(node: NodeConfig): SbTls | undefined {
     tls.reality = {
       enabled: true,
       public_key: node.tls.realityPublicKey,
-      short_id: node.tls.realityShortId,
+      short_id: node.tls.realityShortId ?? '',
     };
   }
   return tls;
@@ -168,18 +247,27 @@ function buildTransport(node: NodeConfig): SbTransport | undefined {
   if (node.transport === undefined) {
     return undefined;
   }
-  const transport: SbTransport = { type: node.transport.type };
-  transport.path = node.transport.path;
-  transport.service_name = node.transport.serviceName;
-  if (node.transport.host !== undefined) {
-    const headers: Record<string, string> = {};
-    headers['Host'] = node.transport.host;
-    transport.headers = headers;
+  // 与 Dart 版一致：只映射 ws / grpc；tcp 不写 transport 段，
+  // 其余类型（httpupgrade/quic）按 sing-box 字段透传 path/host。
+  const type: string = node.transport.type;
+  if (type === 'tcp') {
+    return undefined;
+  }
+  const transport: SbTransport = { type: type };
+  if (type === 'grpc') {
+    transport.service_name = node.transport.serviceName ?? node.transport.path;
+  } else {
+    transport.path = node.transport.path;
+    if (node.transport.host !== undefined) {
+      const headers: Record<string, string> = {};
+      headers['Host'] = node.transport.host;
+      transport.headers = headers;
+    }
   }
   return transport;
 }
 
-/** 单节点 → sing-box outbound。协议字段映射与 Dart 版保持一致。 */
+/** 单节点 → sing-box outbound（WireGuard 除外，走 endpoint）。 */
 export function nodeToOutbound(node: NodeConfig): SbOutbound {
   const outbound: SbOutbound = {
     type: node.protocol,
@@ -210,27 +298,28 @@ export function nodeToOutbound(node: NodeConfig): SbOutbound {
       outbound.password = node.password;
       outbound.up_mbps = node.upMbps;
       outbound.down_mbps = node.downMbps;
-      // TODO(二期): obfs salamander 字段结构按锁定核心版本核对后补。
+      if (node.obfsType !== undefined) {
+        outbound.obfs = { type: node.obfsType, password: node.obfsPassword };
+      }
       break;
     case ProtocolType.TUIC:
       outbound.uuid = node.uuid;
       outbound.password = node.password;
-      outbound.congestion_control = node.congestionControl ?? 'bbr';
-      outbound.udp_relay_mode = node.udpRelayMode ?? 'native';
-      break;
-    case ProtocolType.WireGuard:
-      outbound.private_key = node.privateKey;
-      outbound.peer_public_key = node.peerPublicKey;
-      outbound.pre_shared_key = node.preSharedKey;
-      outbound.local_address = node.localAddress;
-      outbound.mtu = node.mtu;
+      outbound.congestion_control = node.congestionControl;
+      outbound.udp_relay_mode = node.udpRelayMode;
       break;
     case ProtocolType.SOCKS:
+      outbound.version = '5';
+      outbound.username = node.username;
+      outbound.password = node.password;
+      break;
     case ProtocolType.HTTP:
       outbound.username = node.username;
       outbound.password = node.password;
       break;
     default:
+      // WireGuard 不进 outbounds（见 nodeToEndpoint），其余未知协议
+      // 只写 type/tag/server，核心校验会报错，不在此假装支持。
       break;
   }
   outbound.tls = buildTls(node);
@@ -238,9 +327,43 @@ export function nodeToOutbound(node: NodeConfig): SbOutbound {
   return outbound;
 }
 
+/** WireGuard 节点 → sing-box endpoint（1.11+ 字段结构）。 */
+export function nodeToEndpoint(node: NodeConfig): SbEndpoint {
+  const endpoint: SbEndpoint = {
+    type: 'wireguard',
+    tag: nodeTag(node),
+    address: node.localAddress,
+    private_key: node.privateKey,
+    mtu: node.mtu,
+    peers: [{
+      address: node.server,
+      port: node.port,
+      public_key: node.peerPublicKey,
+      pre_shared_key: node.preSharedKey,
+      allowed_ips: ['0.0.0.0/0', '::/0'],
+    }],
+  };
+  return endpoint;
+}
+
+function remoteRuleSet(tag: string, url: string): SbRuleSet {
+  return {
+    type: 'remote',
+    tag: tag,
+    format: 'binary',
+    url: url,
+    http_client: 'rule-set-client',
+    update_interval: '1d',
+  };
+}
+
+function needsRuleSets(mode: ProxyMode): boolean {
+  return mode === ProxyMode.BypassCN || mode === ProxyMode.Rule;
+}
+
 function buildRoute(mode: ProxyMode, options: ConfigGenOptions): SbRoute {
   const rules: SbRouteRule[] = [];
-  // 自定义规则优先（第三期数据，第一期接口先行）。
+  // 自定义规则优先（鸿蒙先行，Dart 版暂无）。
   if (options.customRules !== undefined) {
     for (const rule of options.customRules) {
       if (!rule.enabled) {
@@ -256,36 +379,49 @@ function buildRoute(mode: ProxyMode, options: ConfigGenOptions): SbRoute {
       });
     }
   }
-  // 局域网/私有地址始终直连。
+  // 局域网/私有地址始终直连（与 Dart 版一致，排在预置规则前）。
   rules.push({ ip_is_private: true, outbound: TAG_DIRECT });
+
+  let finalOut: string = TAG_PROXY;
+  if (mode === ProxyMode.Direct) {
+    finalOut = TAG_DIRECT;
+  } else if (mode === ProxyMode.Rule) {
+    rules.push({ rule_set: ['geosite-category-ads-all'], outbound: TAG_BLOCK });
+    rules.push({ rule_set: ['geosite-cn', 'geoip-cn'], outbound: TAG_DIRECT });
+  } else if (mode === ProxyMode.BypassCN) {
+    rules.push({ rule_set: ['geosite-cn', 'geoip-cn'], outbound: TAG_DIRECT });
+  }
+  // Global：除私有地址/自定义规则外全部走 proxy（final 已是 proxy）。
 
   const route: SbRoute = {
     rules: rules,
-    final: TAG_PROXY,
+    final: finalOut,
     auto_detect_interface: true,
+    // sing-box 1.12+ 必填：出站域名用本地 DNS 解析，避免绕回代理。
+    default_domain_resolver: 'dns-local',
   };
-
-  if (mode === ProxyMode.Direct) {
-    route.final = TAG_DIRECT;
-  } else if (mode === ProxyMode.BypassCN || mode === ProxyMode.Rule) {
-    // 预置规则集：geosite-cn / geoip-cn 直连（.srs 随包或订阅更新）。
-    // TODO(二期): 规则集来源与更新策略定稿；Rule 模式另加常用服务规则。
-    const dir = options.ruleSetDir ?? 'rules';
-    route.rule_set = [
-      { type: 'local', tag: 'geosite-cn', format: 'binary', path: dir + '/geosite-cn.srs' },
-      { type: 'local', tag: 'geoip-cn', format: 'binary', path: dir + '/geoip-cn.srs' },
+  if (needsRuleSets(mode)) {
+    const ruleSets: SbRuleSet[] = [
+      remoteRuleSet('geosite-cn',
+        'https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs'),
+      remoteRuleSet('geoip-cn',
+        'https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs'),
     ];
-    rules.push({ rule_set: ['geosite-cn', 'geoip-cn'], outbound: TAG_DIRECT });
-    route.final = TAG_PROXY;
+    if (mode === ProxyMode.Rule) {
+      ruleSets.push(remoteRuleSet('geosite-category-ads-all',
+        'https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs'));
+    }
+    route.rule_set = ruleSets;
+    route.default_http_client = 'rule-set-client';
   }
-  // Global：除私有地址外全部走 proxy（final 已是 proxy）。
   return route;
 }
 
 /**
- * 生成完整 sing-box 配置 JSON。
- * selectedNodeId 缺省或找不到时，proxy 组默认选第一个节点；
- * 无节点时 proxy 组为空——调用方应在连接前拦截并提示导入订阅。
+ * 生成完整 sing-box 配置 JSON 字符串。
+ * selectedNodeId 缺省或找不到时 proxy 组不写 default（核心选
+ * 第一个成员）；无节点时 proxy 组只含 direct 兜底，调用方应在
+ * 连接前拦截并提示导入订阅，不要拿空配置去启动核心。
  */
 export function generateConfig(
   nodes: NodeConfig[],
@@ -302,46 +438,73 @@ export function generateConfig(
     },
   ];
   if (options.tunEnabled === true) {
-    // 鸿蒙：VPN Kit 建立 TUN 后把 fd 交给核心；此处仅占位结构，
-    // fd 注入方式（libbox 接口）第二期接核心时定稿，勿直接当可用配置。
+    // 鸿蒙：VPN Kit 建立 TUN 后把 fd 交给核心；字段与 Dart 版
+    // tun inbound 一致，fd 注入方式接核心时定稿（VpnCore.ets）。
     inbounds.push({
       type: 'tun',
       tag: 'tun-in',
-      mtu: options.tunMtu ?? 9000,
+      address: ['172.19.0.1/30'],
       auto_route: true,
       strict_route: true,
-      stack: 'system',
+      stack: 'mixed',
     });
   }
 
-  const outbounds: SbOutbound[] = [];
   const memberTags: string[] = [];
-  let defaultTag: string = '';
+  let defaultTag: string | undefined = undefined;
   for (const node of nodes) {
-    outbounds.push(nodeToOutbound(node));
     memberTags.push(nodeTag(node));
     if (node.id === selectedNodeId) {
       defaultTag = nodeTag(node);
     }
   }
-  if (defaultTag === '' && memberTags.length > 0) {
-    defaultTag = memberTags[0];
-  }
-  outbounds.push({
+  const selector: SbOutbound = {
     type: 'selector',
     tag: TAG_PROXY,
-    outbounds: memberTags,
+    outbounds: memberTags.length > 0 ? memberTags : [TAG_DIRECT],
     default: defaultTag,
-  });
-  outbounds.push({ type: 'direct', tag: TAG_DIRECT });
-  outbounds.push({ type: 'block', tag: TAG_BLOCK });
+  };
+  const outbounds: SbOutbound[] = [
+    selector,
+    { type: 'direct', tag: TAG_DIRECT },
+    { type: 'block', tag: TAG_BLOCK },
+  ];
+  const endpoints: SbEndpoint[] = [];
+  for (const node of nodes) {
+    if (node.protocol === ProtocolType.WireGuard) {
+      endpoints.push(nodeToEndpoint(node));
+    } else {
+      outbounds.push(nodeToOutbound(node));
+    }
+  }
 
+  const clashPort: number = options.clashApiPort ?? 9090;
   const config: SbConfig = {
     log: { level: options.logLevel ?? 'info', timestamp: true },
+    dns: {
+      servers: [
+        { type: 'https', tag: 'dns-remote', server: '1.1.1.1', detour: TAG_PROXY },
+        { type: 'udp', tag: 'dns-local', server: '223.5.5.5' },
+      ],
+      final: mode === ProxyMode.Direct ? 'dns-local' : 'dns-remote',
+    },
     inbounds: inbounds,
     outbounds: outbounds,
     route: buildRoute(mode, options),
   };
+  if (clashPort > 0) {
+    config.experimental = {
+      clash_api: { external_controller: '127.0.0.1:' + clashPort.toString() },
+      cache_file: { enabled: true },
+    };
+  }
+  if (endpoints.length > 0) {
+    config.endpoints = endpoints;
+  }
+  if (needsRuleSets(mode)) {
+    // 只带本模式真正引用的远程规则集下载通道（理由见文件头）。
+    config.http_clients = [{ tag: 'rule-set-client', detour: TAG_PROXY }];
+  }
   // 注：undefined 字段在 JSON.stringify 时自动省略。
   return JSON.stringify(config);
 }

@@ -249,6 +249,8 @@ proxies:
           .firstWhere((o) => (o as Map)['type'] == 'vless') as Map;
       expect(((ob['tls'] as Map)['reality'] as Map)['public_key'], 'PUB');
       expect(ob['flow'], 'xtls-rprx-vision');
+      // Reality 无 fp 也必须带 uTLS（默认 chrome），否则核心拒绝启动。
+      expect(((ob['tls'] as Map)['utls'] as Map)['fingerprint'], 'chrome');
     });
     test('tun inbound optional', () {
       final c = generateSingBoxConfig(nodes, null, ProxyMode.global,
@@ -306,7 +308,8 @@ proxies:
     });
     test('default_domain_resolver 与 clash_api', () {
       final c = generateSingBoxConfig(const [], null, ProxyMode.direct);
-      expect((c['route'] as Map)['default_domain_resolver'], 'dns-local');
+      expect((c['route'] as Map)['default_domain_resolver'],
+          {'server': 'dns-local', 'strategy': 'prefer_ipv4'});
       final api = ((c['experimental'] as Map)['clash_api'] as Map);
       expect(api['external_controller'], '127.0.0.1:9090');
     });

@@ -99,6 +99,7 @@ export interface NodeConfig {
   plugin?: string;            // 如 'obfs-local'
   pluginOpts?: string;
   // Hysteria2
+  obfsType?: string;          // 如 'salamander'（与 Dart ProxyNode.obfs 对应）
   obfsPassword?: string;      // salamander obfs 密码
   upMbps?: number;
   downMbps?: number;

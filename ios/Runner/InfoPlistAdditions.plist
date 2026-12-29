@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  cnm13 Runner/Info.plist 说明（不是要整文件替换的成品）：
+  Packet Tunnel 方案下 App 侧 Info.plist 不需要为 VPN 新增
+  必填键——授权靠 entitlements + 描述文件，隧道由扩展进程承载，
+  App 不需要 UIBackgroundModes 也能在后台保持 VPN。
+  本文件只留一个可选键作对照：若后续做局域网节点/本地代理探测，
+  iOS 会要求 NSLocalNetworkUsageDescription，文案须与实际用途一致
+  再加；骨架阶段不要无用途地声明，审核会问。
+  flutter create 生成的 Runner/Info.plist 其余键（图标、方向、
+  UILaunchStoryboardName 等）保持生成值，勿用本片段覆盖。
+-->
+<plist version="1.0">
+<dict>
+	<!-- 可选，启用局域网访问功能时才并入 Runner/Info.plist：
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>cnm13 需要访问局域网以连接本地代理节点</string>
+	-->
+</dict>
+</plist>

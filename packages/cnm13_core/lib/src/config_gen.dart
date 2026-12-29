@@ -1,4 +1,5 @@
 import 'node.dart';
+import 'policy.dart';
 
 class ConfigOptions {
   final int mixedPort;
@@ -8,30 +9,113 @@ class ConfigOptions {
   /// Clash API 监听端口（本机回环），用于真实流量统计/连接数。
   /// 0 表示不开启。
   final int clashApiPort;
+
+  /// TCP Fast Open（dial field）：重复连接省一个 RTT。
+  /// 只加在 TCP 类 outbound（vmess/vless/trojan/ss/socks/http/direct），
+  /// QUIC 类（hysteria2/tuic）不加。个别中间盒会丢带数据的 SYN，
+  /// 若某网络下连接反而变慢/失败，可关掉。
+  final bool tcpFastOpen;
+
+  /// 多路复用（h2mux）：多条连接复用一条到节点的连接，省握手。
+  /// 默认关：服务端必须支持 sing-box mux 协议，不支持的节点开了会连不上，
+  /// 只能由用户确认服务端支持后手动开。仅对无传输层、无 vision flow 的
+  /// vmess/vless/trojan/shadowsocks 生效。
+  final bool multiplex;
+
+  /// cache_file 路径（规则集 + DNS 缓存持久化）。
+  /// null 用核心默认（工作目录 cache.db）；上层若工作目录不可写
+  /// （如 Windows 装在 Program Files），应传可写目录下的绝对路径。
+  final String? cacheFilePath;
   const ConfigOptions(
       {this.mixedPort = 2080,
       this.tun = false,
-      this.logLevel = 'info',
-      this.clashApiPort = 9090});
+      // 默认 warn：info 级别每条连接都写日志，Windows 上高并发时
+      // 日志 IO 本身拖慢系统；排障时上层可传 'info'/'debug'。
+      this.logLevel = 'warn',
+      this.clashApiPort = 9090,
+      this.tcpFastOpen = true,
+      this.multiplex = false,
+      this.cacheFilePath});
 }
 
 /// Generate sing-box config JSON (as Map) from nodes + selected + mode.
 /// Core: sing-box (GPL-3.0, https://github.com/SagerNet/sing-box).
+///
+/// v0.3.0 高级功能（可选参数，不传时与旧行为完全一致）：
+/// - [groups] 策略组：自动组生成 urltest、手动组生成 selector outbound，
+///   顶层 proxy selector 在各组间切换，default 为 [activeGroupId] 组；
+/// - [chain] 两跳链式：出口节点克隆为 tag=chain 且 detour 指向入口，
+///   proxy default 指向 chain（优先于策略组）；校验不过抛 [ArgumentError]；
+/// - [customRules] 自定义分流：生成 route rules 排在内置规则之前，
+///   校验不过抛 [ArgumentError]。
 Map<String, dynamic> generateSingBoxConfig(
     List<ProxyNode> nodes, String? selectedId, ProxyMode mode,
-    {ConfigOptions options = const ConfigOptions()}) {
+    {ConfigOptions options = const ConfigOptions(),
+    List<StrategyGroup> groups = const [],
+    String? activeGroupId,
+    ChainConfig? chain,
+    List<CustomRule> customRules = const []}) {
+  // 链式/规则先校验，配置生成失败要明确报错，不能带病启动核心。
+  final chainError = chain?.validate(nodes);
+  if (chainError != null) throw ArgumentError(chainError);
+  for (final rule in customRules.where((r) => r.enabled)) {
+    final error = rule.validate();
+    if (error != null) {
+      throw ArgumentError('自定义分流规则无效（${rule.value}）：$error');
+    }
+  }
+  final chainOn = chain != null && chain.enabled;
+
+  final groupOutbounds = [
+    for (final g in groups) _groupOutbound(g, nodes, selectedId),
+  ];
+
+  // 顶层 proxy selector 的候选与默认：
+  // 链式开启 -> 默认 chain；有策略组 -> 默认生效组；都没有 -> 旧行为（节点直选）。
+  final List<String> proxyCandidates;
+  final String? proxyDefault;
+  if (chainOn) {
+    proxyCandidates = [
+      'chain',
+      ...groups.map((g) => g.tag),
+      if (groups.isEmpty) ...nodes.map((n) => n.tag),
+    ];
+    proxyDefault = 'chain';
+  } else if (groups.isNotEmpty) {
+    proxyCandidates = groups.map((g) => g.tag).toList();
+    final active = groups.where((g) => g.id == activeGroupId).firstOrNull ??
+        groups.where((g) => g.kind == StrategyKind.manual).firstOrNull ??
+        groups.first;
+    proxyDefault = active.tag;
+  } else {
+    proxyCandidates =
+        nodes.isEmpty ? ['direct'] : nodes.map((n) => n.tag).toList();
+    proxyDefault = (selectedId != null && nodes.any((n) => n.id == selectedId))
+        ? nodes.firstWhere((n) => n.id == selectedId).tag
+        : null;
+  }
+
   final outbounds = <Map<String, dynamic>>[
     {
       'type': 'selector',
       'tag': 'proxy',
-      'outbounds':
-          nodes.isEmpty ? ['direct'] : nodes.map((n) => n.tag).toList(),
-      if (selectedId != null && nodes.any((n) => n.id == selectedId))
-        'default': nodes.firstWhere((n) => n.id == selectedId).tag,
+      'outbounds': proxyCandidates,
+      if (proxyDefault != null) 'default': proxyDefault,
     },
-    {'type': 'direct', 'tag': 'direct'},
+    {
+      'type': 'direct',
+      'tag': 'direct',
+      // 直连域名走本地 DNS、优先 IPv4：避免直连流量绕远程 DoH，
+      // 也避免 IPv6 不通时 Happy Eyeballs 拖慢首连。
+      'domain_resolver': _localResolver,
+      if (options.tcpFastOpen) 'tcp_fast_open': true,
+    },
     {'type': 'block', 'tag': 'block'},
-    ...nodes.where((n) => n.protocol != Protocol.wireguard).map(_outbound),
+    ...groupOutbounds,
+    if (chainOn) _chainOutbound(chain, nodes, options),
+    ...nodes
+        .where((n) => n.protocol != Protocol.wireguard)
+        .map((n) => _outbound(n, options)),
   ];
   // sing-box 1.11+ WireGuard 是 endpoint 而非 outbound。
   final endpoints = nodes
@@ -40,6 +124,17 @@ Map<String, dynamic> generateSingBoxConfig(
       .toList();
 
   final rules = <Map<String, dynamic>>[
+    // 嗅探必须排第一：mixed/TUN 进来的是 IP 时，从 TLS SNI / HTTP Host /
+    // QUIC 里还原域名，后面的域名分流（含自定义规则）才命中得了。
+    // sing-box 1.13+ 入站 legacy sniff 字段已移除（1.14.12 check 实测
+    // FATAL），只能用 route rule action；该 action 默认不覆盖目标地址
+    // （等价旧 sniff_override_destination: false，该字段在 action 里不存在）。
+    {
+      'action': 'sniff',
+      'sniffer': ['tls', 'http', 'quic']
+    },
+    // 用户自定义规则排在内置规则之前，优先命中。
+    for (final rule in customRules.where((r) => r.enabled)) rule.toRouteRule(),
     {'ip_is_private': true, 'outbound': 'direct'},
   ];
   String finalOut;
@@ -70,13 +165,21 @@ Map<String, dynamic> generateSingBoxConfig(
 
   return {
     'log': {'level': options.logLevel, 'timestamp': true},
-    if (options.clashApiPort > 0)
-      'experimental': {
+    'experimental': {
+      if (options.clashApiPort > 0)
         'clash_api': {
           'external_controller': '127.0.0.1:${options.clashApiPort}',
         },
-        'cache_file': {'enabled': true},
+      // cache_file 与 clash_api 解耦、始终开：远程规则集和 DNS 缓存
+      // 落盘，重启不用重新经代理下载规则集、不用冷启动解析。
+      // store_dns 是 1.14 新字段（替代已弃用的 store_rdrc），
+      // 配合 dns.optimistic 跨重启仍能先用旧缓存秒回。
+      'cache_file': {
+        'enabled': true,
+        if (options.cacheFilePath != null) 'path': options.cacheFilePath,
+        'store_dns': true,
       },
+    },
     'dns': {
       'servers': [
         {
@@ -87,7 +190,28 @@ Map<String, dynamic> generateSingBoxConfig(
         },
         {'type': 'udp', 'tag': 'dns-local', 'server': '223.5.5.5'},
       ],
+      // DNS 分流（绕过大陆/规则模式）：大陆域名走本地 DNS 直连解析
+      // （快、且拿到国内 CDN 就近 IP），其余走远程 DoH 经代理
+      // （防污染、按出口地理位置解析）。全局模式不分流、直连模式全本地，
+      // 且这两种模式不带规则集，dns rules 引了会让核心起不来。
+      if (mode == ProxyMode.bypassCn || mode == ProxyMode.rule)
+        'rules': [
+          {
+            'rule_set': ['geosite-cn'],
+            'server': 'dns-local'
+          },
+        ],
       'final': mode == ProxyMode.direct ? 'dns-local' : 'dns-remote',
+      // 优先 IPv4：国内很多网络 IPv6 不通/很慢，AAAA 排前面会拖慢首连；
+      // 不用 ipv4_only，避免 IPv6-only 站点直接打不开。
+      'strategy': 'prefer_ipv4',
+      // 乐观缓存（1.14+）：缓存过期先秒回旧结果、后台刷新，
+      // 消除 TTL 到期那一次的解析等待。
+      'optimistic': true,
+      'cache_capacity': 8192,
+      // 默认 10s 太长：远程 DoH 经代理卡住时页面干等 10 秒；
+      // 5s 足够覆盖高延迟节点，又能更快失败重试。
+      'timeout': '5s',
     },
     'inbounds': [
       {
@@ -131,11 +255,15 @@ Map<String, dynamic> generateSingBoxConfig(
         'default_http_client': 'rule-set-client',
       'final': finalOut,
       'auto_detect_interface': true,
-      // sing-box 1.12+ 必填：出站域名用本地 DNS 解析，避免绕回代理。
-      'default_domain_resolver': 'dns-local',
+      // sing-box 1.12+ 必填：出站域名用本地 DNS 解析，避免绕回代理；
+      // 对象形式带 strategy，节点域名优先解析 IPv4。
+      'default_domain_resolver': _localResolver,
     },
   };
 }
+
+/// 本地 DNS 解析器（dial/route 共用）：直连解析、优先 IPv4。
+const _localResolver = {'server': 'dns-local', 'strategy': 'prefer_ipv4'};
 
 Map<String, dynamic> _ruleSet(String tag, String url) => {
       'type': 'remote',
@@ -143,10 +271,13 @@ Map<String, dynamic> _ruleSet(String tag, String url) => {
       'format': 'binary',
       'url': url,
       'http_client': 'rule-set-client',
-      'update_interval': '1d',
+      // 7 天更新一次足够（geosite/geoip 变化慢）；1d 会频繁经代理
+      // 拉几 MB 规则集，抢带宽且节点慢时拖启动。有 cache_file 落盘，
+      // 重启直接用缓存、后台到期才更新。
+      'update_interval': '7d',
     };
 
-Map<String, dynamic> _outbound(ProxyNode n) {
+Map<String, dynamic> _outbound(ProxyNode n, ConfigOptions options) {
   final base = <String, dynamic>{
     'type': switch (n.protocol) {
       Protocol.shadowsocks => 'shadowsocks',
@@ -208,8 +339,11 @@ Map<String, dynamic> _outbound(ProxyNode n) {
       if (n.sni != null) 'server_name': n.sni,
       'insecure': n.insecure,
       if (n.alpn != null) 'alpn': n.alpn!.split(','),
-      if (n.fingerprint != null)
-        'utls': {'enabled': true, 'fingerprint': n.fingerprint},
+      // Reality 必须带 uTLS，否则核心拒绝启动整份配置
+      // （1.14.12 check 实测 FATAL: uTLS is required by reality client）；
+      // 节点没给 fp 时默认 chrome 指纹兜底。
+      if (n.fingerprint != null || n.publicKey != null)
+        'utls': {'enabled': true, 'fingerprint': n.fingerprint ?? 'chrome'},
       if (n.publicKey != null)
         'reality': {
           'enabled': true,
@@ -254,6 +388,44 @@ Map<String, dynamic> _outbound(ProxyNode n) {
     default:
       throw ArgumentError('节点「${n.name}」传输方式 ${n.network} 不受支持，无法连接。');
   }
+  // Dial fields：节点服务器域名用本地 DNS 解析（优先 IPv4），
+  // 不绕代理、不等 IPv6；TCP 类协议开 Fast Open 省重复连接 RTT。
+  // udp_fragment 不显式设：文档默认 false，显式改可能动 QUIC 类
+  // outbound 的内部默认，大包 UDP 场景反而出问题，保持默认最稳。
+  base['domain_resolver'] = _localResolver;
+  const tcpProtocols = {
+    Protocol.vmess,
+    Protocol.vless,
+    Protocol.shadowsocks,
+    Protocol.trojan,
+    Protocol.socks,
+    Protocol.http,
+  };
+  if (options.tcpFastOpen && tcpProtocols.contains(n.protocol)) {
+    base['tcp_fast_open'] = true;
+  }
+  // Multiplex 默认关（见 ConfigOptions.multiplex）；开启时也只给
+  // 裸 TCP 的 vmess/vless/trojan/ss：vision flow 与 mux 互斥，
+  // ws/grpc 等传输层叠 mux 服务端兼容性差，一律不加。
+  const muxProtocols = {
+    Protocol.vmess,
+    Protocol.vless,
+    Protocol.shadowsocks,
+    Protocol.trojan,
+  };
+  final bareTcp = n.network == null || n.network == '' || n.network == 'tcp';
+  if (options.multiplex &&
+      muxProtocols.contains(n.protocol) &&
+      bareTcp &&
+      n.flow == null) {
+    base['multiplex'] = {
+      'enabled': true,
+      'protocol': 'h2mux',
+      'max_connections': 4,
+      'min_streams': 4,
+      'padding': false,
+    };
+  }
   base.removeWhere((k, v) => v == null);
   return base;
 }
@@ -272,3 +444,58 @@ Map<String, dynamic> _wireGuardEndpoint(ProxyNode n) => {
         }
       ],
     };
+
+/// 策略组 outbound：自动组 urltest（核心周期测延迟选优），
+/// 手动组 selector（default 为组内选中节点，缺省回退全局选中/首个成员）。
+/// 成员为空时回退 direct，保证 selector/urltest 候选非空、核心能启动。
+Map<String, dynamic> _groupOutbound(
+    StrategyGroup group, List<ProxyNode> nodes, String? selectedId) {
+  final members = group.members(nodes);
+  final tags =
+      members.isEmpty ? ['direct'] : members.map((n) => n.tag).toList();
+  if (group.kind == StrategyKind.auto) {
+    return {
+      'type': 'urltest',
+      'tag': group.tag,
+      'outbounds': tags,
+      'url': group.testUrl,
+      'interval': _intervalText(group.intervalSeconds),
+      'tolerance': group.toleranceMs,
+      // 空闲 30 分钟后停止周期测速：没人用时不再每 3 分钟
+      // 把全部节点挨个测一遍（费电、占带宽、Windows 上唤醒 CPU）；
+      // 恢复使用时核心会重新测速选优。
+      'idle_timeout': '30m',
+    };
+  }
+  final preferredId = group.selectedNodeId ?? selectedId;
+  final preferred = members.where((n) => n.id == preferredId).firstOrNull;
+  return {
+    'type': 'selector',
+    'tag': group.tag,
+    'outbounds': tags,
+    'default': preferred?.tag ?? tags.first,
+  };
+}
+
+/// 链式出口 outbound：克隆出口节点配置，tag=chain，detour 指向入口节点，
+/// 即连接出口服务器时先经入口节点转发（两跳）。调用前已 validate。
+Map<String, dynamic> _chainOutbound(
+    ChainConfig chain, List<ProxyNode> nodes, ConfigOptions options) {
+  final entry = nodes.firstWhere((n) => n.id == chain.entryNodeId);
+  final exit = nodes.firstWhere((n) => n.id == chain.exitNodeId);
+  final outbound = _outbound(exit, options);
+  outbound['tag'] = 'chain';
+  outbound['detour'] = entry.tag;
+  // detour 生效时其余 dial fields 被核心忽略（官方文档），
+  // 出口域名应由入口节点远程解析，故去掉本地解析/TFO 免误导；
+  // multiplex 是到出口服务器的协议层复用、经入口转发仍有效，保留。
+  outbound.remove('domain_resolver');
+  outbound.remove('tcp_fast_open');
+  return outbound;
+}
+
+/// 秒数转 sing-box duration 文本（整分钟用 m，否则 s）。
+String _intervalText(int seconds) {
+  final s = seconds < 10 ? 10 : seconds;
+  return s % 60 == 0 ? '${s ~/ 60}m' : '${s}s';
+}

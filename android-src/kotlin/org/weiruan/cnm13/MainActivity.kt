@@ -47,6 +47,7 @@ class MainActivity : FlutterActivity() {
                             result.success(null)
                         }
                     }
+                    "filesDir" -> result.success(filesDir.absolutePath)
                     "stop" -> {
                         startService(
                             Intent(this, Cnm13VpnService::class.java)

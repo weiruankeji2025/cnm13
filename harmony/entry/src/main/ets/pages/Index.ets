@@ -1,18 +1,31 @@
 /**
- * cnm13 鸿蒙端主界面骨架（第一期，未构建验证）。
+ * cnm13 鸿蒙端主界面（骨架，未经 DevEco Studio 编译验证）。
  *
  * 视觉与交互对齐 Flutter 版：默认亮色、可切换亮/深/跟随系统，
  * logo 红色旋形 C+13（图片资产待放入 resources/base/media，
  * 见 harmony/README.md TODO，此处暂用红色圆形占位并标注）。
  *
- * 注意：连接按钮目前只切换 UI 状态，**不建立真实 VPN 连接**；
- * VPN Kit + sing-box .so 接入在第二期（需华为开发者账号与
- * VPN 权限审核，见 harmony/README.md）。
+ * 已补齐的真实逻辑：节点列表（空状态无假节点）、导入订阅
+ * （订阅 URL 拉取 / 节点链接 / base64 / Clash / sing-box JSON，
+ * 见 core/Subscription.ets）、四模式切换、主题切换、本地持久化
+ * （core/Store.ets）。
+ *
+ * 连接按钮走 core/VpnCore.ets 真实边界：核心未接入时明确报错、
+ * 状态保持未连接，**不切换假状态**。VPN Kit + sing-box .so
+ * 接入需华为开发者账号与 VPN 权限审核，见 harmony/README.md。
  */
+import { common } from '@kit.AbilityKit';
 import {
-  NodeConfig, ProtocolType, ProxyMode, ThemeMode,
+  AppSettings, NodeConfig, ProxyMode, ThemeMode,
   ConnectionState, latencyLevel, LatencyLevel,
 } from '../core/NodeModel';
+import {
+  ImportKind, SUPPORTED_IMPORT_FORMATS, classifyImportInput,
+  parseSubscription,
+} from '../core/Subscription';
+import { fetchSubscription } from '../core/SubscriptionFetch';
+import { PersistedState, loadPersistedState, savePersistedState } from '../core/Store';
+import { buildTunnelConfig, startTunnel, stopTunnel } from '../core/VpnCore';
 
 /** 主题色板（亮/深两套，accent 为 logo 红）。 */
 interface Palette {
@@ -42,23 +55,73 @@ const DARK: Palette = {
   border: '#2A2E35',
 };
 
-
 @Entry
 @Component
 struct Index {
-  // 主题：默认亮色（方案 §7）。TODO(二期): 持久化到 preferences，
-  // System 模式读系统深色状态（ConfigurationConstant.ColorMode）。
+  // 主题：默认亮色；跟随系统读 EntryAbility 写入的 systemDark。
   @State themeMode: ThemeMode = ThemeMode.Light;
-  @State systemDark: boolean = false;
+  @StorageProp('systemDark') systemDark: boolean = false;
 
   @State connectionState: ConnectionState = ConnectionState.Disconnected;
   @State proxyMode: ProxyMode = ProxyMode.BypassCN;
   @State nodes: NodeConfig[] = [];
   @State selectedNodeId: string = '';
+  @State subscriptionUrl: string = '';
 
-  // 未连接时流量为 0，接核心后由统计接口刷新。
-  @State upSpeedText: string = '0 B/s';
-  @State downSpeedText: string = '0 B/s';
+  @State showImport: boolean = false;
+  @State importText: string = '';
+  @State busy: boolean = false;
+  @State noticeText: string = '';
+
+  // 持久化未读完前不写回，避免默认值覆盖已存数据。
+  private loaded: boolean = false;
+
+  aboutToAppear(): void {
+    this.loadPersisted();
+  }
+
+  private context(): common.UIAbilityContext {
+    // TODO(DevEco 核): 新 API 建议 getUIContext().getHostContext()，
+    // 以 SDK 声明为准二选一。
+    return getContext(this) as common.UIAbilityContext;
+  }
+
+  private async loadPersisted(): Promise<void> {
+    const state: PersistedState = await loadPersistedState(this.context());
+    this.themeMode = state.settings.themeMode;
+    this.proxyMode = state.settings.proxyMode;
+    this.nodes = state.nodes;
+    this.subscriptionUrl = state.subscriptionUrl;
+    const savedId: string = state.settings.selectedNodeId ?? '';
+    const exists: boolean = this.nodes.some(
+      (node: NodeConfig) => node.id === savedId);
+    this.selectedNodeId = exists ? savedId
+      : (this.nodes.length > 0 ? this.nodes[0].id : '');
+    this.loaded = true;
+  }
+
+  private persist(): void {
+    if (!this.loaded) {
+      return;
+    }
+    const settings: AppSettings = {
+      themeMode: this.themeMode,
+      proxyMode: this.proxyMode,
+      selectedNodeId: this.selectedNodeId,
+      tunEnabled: true,
+      systemProxyEnabled: false,
+      autoReconnect: true,
+      language: 'zh-CN',
+    };
+    const state: PersistedState = {
+      settings: settings,
+      nodes: this.nodes,
+      subscriptionUrl: this.subscriptionUrl,
+    };
+    savePersistedState(this.context(), state).catch((err: Error) => {
+      this.noticeText = '保存失败：' + err.message;
+    });
+  }
 
   palette(): Palette {
     if (this.themeMode === ThemeMode.Dark) {
@@ -113,14 +176,137 @@ struct Index {
     return this.palette().textSecondary;
   }
 
-  toggleConnection(): void {
-    // TODO(二期): 调 VPN Kit 申请授权 → 启动 sing-box 核心 →
-    // 状态回填。此处仅 UI 状态翻转，不产生真实流量接管。
-    if (this.connectionState === ConnectionState.Connected) {
-      this.connectionState = ConnectionState.Disconnected;
-    } else {
-      this.connectionState = ConnectionState.Connected;
+  private selectedNode(): NodeConfig | undefined {
+    for (const node of this.nodes) {
+      if (node.id === this.selectedNodeId) {
+        return node;
+      }
     }
+    return undefined;
+  }
+
+  /** 连接/断开：走 VpnCore 真实边界，失败如实报错不假装。 */
+  private async toggleConnection(): Promise<void> {
+    if (this.busy) {
+      return;
+    }
+    if (this.connectionState === ConnectionState.Connected) {
+      await stopTunnel();
+      this.connectionState = ConnectionState.Disconnected;
+      this.noticeText = '已断开';
+      return;
+    }
+    const node: NodeConfig | undefined = this.selectedNode();
+    if (node === undefined) {
+      this.noticeText = '还没有可连接的节点，请先导入订阅或添加节点。';
+      this.showImport = true;
+      return;
+    }
+    this.busy = true;
+    this.connectionState = ConnectionState.Connecting;
+    try {
+      const configJson: string =
+        buildTunnelConfig(this.nodes, node.id, this.proxyMode);
+      await startTunnel(configJson, node.name);
+      this.connectionState = ConnectionState.Connected;
+      this.noticeText = '已连接：' + node.name;
+    } catch (e) {
+      this.connectionState = ConnectionState.Disconnected;
+      this.noticeText = (e as Error).message;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** 合并导入的节点（按协议/地址/端口/名称去重），返回新增数。 */
+  private mergeNodes(imported: NodeConfig[]): number {
+    const seen: Set<string> = new Set<string>();
+    for (const node of this.nodes) {
+      seen.add(node.protocol + '|' + node.server + '|' +
+        node.port.toString() + '|' + node.name);
+    }
+    let added: number = 0;
+    const merged: NodeConfig[] = this.nodes.slice();
+    for (const node of imported) {
+      const key: string = node.protocol + '|' + node.server + '|' +
+        node.port.toString() + '|' + node.name;
+      if (!seen.has(key)) {
+        seen.add(key);
+        merged.push(node);
+        added += 1;
+      }
+    }
+    this.nodes = merged;
+    if (this.selectedNodeId.length === 0 && merged.length > 0) {
+      this.selectedNodeId = merged[0].id;
+    }
+    return added;
+  }
+
+  /** 导入：订阅 URL 先拉取再解析，其余文本直接解析。 */
+  private async doImport(): Promise<void> {
+    if (this.busy) {
+      return;
+    }
+    const input: string = this.importText.trim();
+    const kind: ImportKind = classifyImportInput(input);
+    if (kind === ImportKind.Unknown) {
+      this.noticeText = '没识别出可导入的内容。' + SUPPORTED_IMPORT_FORMATS;
+      return;
+    }
+    this.busy = true;
+    try {
+      let imported: NodeConfig[] = [];
+      if (kind === ImportKind.SubscriptionUrl) {
+        this.noticeText = '正在拉取订阅…';
+        const fetched = await fetchSubscription(input);
+        imported = parseSubscription(fetched.body,
+          'sub-' + Date.now().toString());
+        if (imported.length > 0) {
+          this.subscriptionUrl = input;
+        }
+      } else {
+        imported = parseSubscription(input);
+      }
+      if (imported.length === 0) {
+        this.noticeText = '没解析到节点，请确认内容有效。' +
+          SUPPORTED_IMPORT_FORMATS;
+        return;
+      }
+      const added: number = this.mergeNodes(imported);
+      this.noticeText = added > 0
+        ? '导入完成：新增 ' + added.toString() + ' 个节点，共 ' +
+          this.nodes.length.toString() + ' 个'
+        : '没有新增节点（解析到 ' + imported.length.toString() +
+          ' 个，可能已导入过）';
+      this.importText = '';
+      this.showImport = false;
+      this.persist();
+    } catch (e) {
+      this.noticeText = '导入失败：' + (e as Error).message;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** 刷新已保存的订阅地址（合并去重，不删手动节点）。 */
+  private async refreshSubscription(): Promise<void> {
+    if (this.busy || this.subscriptionUrl.length === 0) {
+      return;
+    }
+    this.importText = this.subscriptionUrl;
+    await this.doImport();
+  }
+
+  private deleteNode(node: NodeConfig): void {
+    this.nodes = this.nodes.filter(
+      (item: NodeConfig) => item.id !== node.id);
+    if (this.selectedNodeId === node.id) {
+      this.selectedNodeId =
+        this.nodes.length > 0 ? this.nodes[0].id : '';
+    }
+    this.noticeText = '已删除节点：' + node.name;
+    this.persist();
   }
 
   @Builder
@@ -134,6 +320,7 @@ struct Index {
       .borderRadius(16)
       .onClick(() => {
         this.proxyMode = mode;
+        this.persist();
       })
   }
 
@@ -148,6 +335,7 @@ struct Index {
       .borderRadius(14)
       .onClick(() => {
         this.themeMode = mode;
+        this.persist();
       })
   }
 
@@ -175,6 +363,15 @@ struct Index {
           .fontColor(this.palette().accent)
           .margin({ left: 10 })
       }
+
+      Text('删除')
+        .fontSize(12)
+        .fontColor(this.palette().textSecondary)
+        .margin({ left: 12 })
+        .onClick(() => {
+          // TODO(DevEco 核): 确认子组件点击不冒泡触发整行选中。
+          this.deleteNode(node);
+        })
     }
     .width('100%')
     .padding(14)
@@ -183,15 +380,72 @@ struct Index {
     .borderRadius(12)
     .onClick(() => {
       this.selectedNodeId = node.id;
+      this.persist();
     })
+  }
+
+  @Builder
+  ImportPanel() {
+    Column() {
+      Text('导入订阅 / 节点')
+        .fontSize(15)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(this.palette().textPrimary)
+        .width('100%')
+      Text(SUPPORTED_IMPORT_FORMATS)
+        .fontSize(12)
+        .fontColor(this.palette().textSecondary)
+        .width('100%')
+        .margin({ top: 6, bottom: 10 })
+      TextArea({
+        placeholder: '粘贴订阅链接或节点链接（可多行）',
+        text: this.importText,
+      })
+        .height(110)
+        .fontSize(13)
+        .backgroundColor(this.palette().background)
+        .borderRadius(10)
+        .onChange((value: string) => {
+          this.importText = value;
+        })
+      Row({ space: 10 }) {
+        Button(this.busy ? '处理中…' : '导入')
+          .layoutWeight(1)
+          .height(42)
+          .fontSize(15)
+          .backgroundColor(this.palette().accent)
+          .borderRadius(21)
+          .enabled(!this.busy)
+          .onClick(() => {
+            this.doImport();
+          })
+        Button('取消')
+          .width(90)
+          .height(42)
+          .fontSize(15)
+          .fontColor(this.palette().textPrimary)
+          .backgroundColor(this.palette().background)
+          .borderRadius(21)
+          .onClick(() => {
+            this.showImport = false;
+          })
+      }
+      .width('100%')
+      .margin({ top: 12 })
+    }
+    .width('100%')
+    .padding(16)
+    .backgroundColor(this.palette().card)
+    .border({ width: 1, color: this.palette().border })
+    .borderRadius(16)
+    .margin({ bottom: 12 })
   }
 
   build() {
     Column() {
-      // ---- 顶栏：logo + 名称 + 主题切换入口 ----
+      // ---- 顶栏：logo + 名称 ----
       Row() {
-        // TODO: 换真 logo（红色旋形 C+13，cnm13-plan/logo/
-        // cnm13-logo-transparent.png 放入 media 后用 Image($r(...))）。
+        // TODO: 换真 logo（红色旋形 C+13 放入 media 后用 Image($r(...))）。
         Text('C13')
           .fontSize(15)
           .fontWeight(FontWeight.Bold)
@@ -225,28 +479,36 @@ struct Index {
 
       // ---- 连接状态卡 ----
       Column() {
-        Text(this.connectionState === ConnectionState.Connected ? '已连接' : '未连接')
+        Text(this.connectionState === ConnectionState.Connected ? '已连接'
+          : this.connectionState === ConnectionState.Connecting ? '连接中…'
+          : '未连接')
           .fontSize(22)
           .fontWeight(FontWeight.Bold)
           .fontColor(this.palette().textPrimary)
-        Text('↑ ' + this.upSpeedText + '   ↓ ' + this.downSpeedText)
-          .fontSize(13)
-          .fontColor(this.palette().textSecondary)
-          .margin({ top: 6 })
+        if (this.selectedNode() !== undefined) {
+          Text('当前节点：' + this.selectedNode()?.name)
+            .fontSize(13)
+            .fontColor(this.palette().textSecondary)
+            .margin({ top: 6 })
+        }
         Button(this.connectionState === ConnectionState.Connected ? '断开' : '连接')
           .width(180)
           .height(48)
           .fontSize(17)
           .backgroundColor(this.palette().accent)
           .borderRadius(24)
+          .enabled(!this.busy)
           .margin({ top: 16 })
           .onClick(() => {
             this.toggleConnection();
           })
-        Text('骨架演示：连接按钮仅切换界面状态，未接 VPN 核心')
-          .fontSize(11)
-          .fontColor(this.palette().textSecondary)
-          .margin({ top: 10 })
+        if (this.noticeText.length > 0) {
+          Text(this.noticeText)
+            .fontSize(12)
+            .fontColor(this.palette().textSecondary)
+            .textAlign(TextAlign.Center)
+            .margin({ top: 10 })
+        }
       }
       .width('100%')
       .padding(20)
@@ -264,32 +526,63 @@ struct Index {
       .width('100%')
       .padding({ top: 16, bottom: 12 })
 
-      // ---- 节点列表（示例） ----
+      // ---- 导入面板 ----
+      if (this.showImport) {
+        this.ImportPanel()
+      }
+
+      // ---- 节点列表 ----
       Row() {
-        Text('节点')
+        Text('节点（' + this.nodes.length.toString() + '）')
           .fontSize(16)
           .fontWeight(FontWeight.Bold)
           .fontColor(this.palette().textPrimary)
           .layoutWeight(1)
+        if (this.subscriptionUrl.length > 0) {
+          Text('更新订阅')
+            .fontSize(13)
+            .fontColor(this.palette().accent)
+            .margin({ right: 14 })
+            .onClick(() => {
+              this.refreshSubscription();
+            })
+        }
         Text('导入订阅')
           .fontSize(13)
           .fontColor(this.palette().accent)
           .onClick(() => {
-            // TODO(二期): 订阅导入页（粘贴/扫码/文件/cnm13://）。
+            this.showImport = !this.showImport;
           })
       }
       .width('100%')
       .padding({ bottom: 10 })
 
-      List({ space: 10 }) {
-        ForEach(this.nodes, (node: NodeConfig) => {
-          ListItem() {
-            this.NodeRow(node)
-          }
-        }, (node: NodeConfig) => node.id)
+      if (this.nodes.length === 0) {
+        Column() {
+          Text('还没有节点')
+            .fontSize(15)
+            .fontColor(this.palette().textPrimary)
+          Text('点「导入订阅」粘贴订阅链接或节点链接开始')
+            .fontSize(12)
+            .fontColor(this.palette().textSecondary)
+            .margin({ top: 6 })
+        }
+        .width('100%')
+        .padding(24)
+        .backgroundColor(this.palette().card)
+        .border({ width: 1, color: this.palette().border })
+        .borderRadius(12)
+      } else {
+        List({ space: 10 }) {
+          ForEach(this.nodes, (node: NodeConfig) => {
+            ListItem() {
+              this.NodeRow(node)
+            }
+          }, (node: NodeConfig) => node.id)
+        }
+        .width('100%')
+        .layoutWeight(1)
       }
-      .width('100%')
-      .layoutWeight(1)
     }
     .width('100%')
     .height('100%')

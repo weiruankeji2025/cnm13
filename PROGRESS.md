@@ -1,11 +1,12 @@
 # cnm13 第一期进度
 
-## 2026-12-29 v0.2.3 系统代理接管+自检（紧急修复）
-- 用户实测 v0.2.2 Windows：节点导入成功、显示已连接 127.0.0.1:2080、延迟 180ms，但流量 0、浏览器超时。根因：只起本地代理未设系统代理，TUN 关闭时浏览器不走 2080。
-- 修复：Windows 连接成功自动写注册表 Internet Settings 接管系统代理 127.0.0.1:2080（原设置落盘备份、WinInet 通知刷新），断开/退出恢复原设置，崩溃遗留下次启动凭备份恢复；界面连接卡显示系统代理状态。
-- 连接后自检：经本地代理请求 generate_204 验证真通，失败弹窗+状态行显示原因（节点不通/系统代理未生效/本地端口未监听），不再只报已连接。
-- VMess 字段补齐：scy 原样透传（未知回退 auto）、type 解析保留、空 host/path 不生成空头、h2->http transport、quic transport、kcp 明确报错。
-- 验证：核心单测 35/35（新增 vmess 3 项），analyze 无问题；本地双 sing-box VMess e2e（tool/e2e_vmess.sh）http/socks 代理均 200，绕过大陆配置 check 过；系统代理解析单测过。Windows 注册表实机未测（本机 Linux），待用户 Windows 复测。
+## 2026-12-29 v0.3.0 后续期推进（不等真机订阅）
+- APK 瘦身：CI 改 --split-per-abi 分架构（arm64-v8a/armeabi-v7a/x86_64 三包分别上传，校验每包只含本 ABI .so），libbox AAR 裁掉无用 x86 32 位。arm64 包预计约通用包 1/3 量级（估算，真实体积等 CI 产物实测）。
+- 高级功能：策略组（urltest 自动测延迟选优/selector 手动切换）、链式代理两跳（detour，WireGuard 链式明确校验报错）、自定义分流规则（域名后缀/关键字/IP CIDR→直连/代理/拦截）、节点/订阅/主题/模式/TUN/策略/链式/规则本地 JSON 持久化（Android filesDir 通道已补 Kotlin 实现）。占位页全部换真实页。
+- iOS：NetworkExtension 骨架（PacketTunnelProvider/TunnelManager/MethodChannel 与安卓同约定/entitlements），Dart 侧 iOS 已并入通道分支；缺 Apple 开发者账号+NE 权限+libbox xcframework，未编译无包。
+- 鸿蒙：ArkTS 页面补齐（节点/导入/四模式/主题/持久化，无假节点）、订阅解析/拉取/配置生成对齐 sing-box 1.14、VpnExtensionAbility 骨架；缺华为开发者账号+VPN 权限审核+DevEco，未编译无包。纯逻辑等价测试 31/31。
+- 验证：核心单测 48/48、analyze 无问题；sing-box 1.14.12 check 8/8（四模式×链式开关+策略组+自定义规则）；Flutter analyze 无错误+widget 冒烟 2/2（/tmp 副本）。
+- 未测：真实订阅连通、真机 VPN、链式/urltest 真实流量、分包 APK 真机安装与真实体积、iOS/鸿蒙编译。
 
 ## 2026-12-29 v0.2.2 导入智能识别
 - 用户实测：裸 base64 vmess 内容（无 vmess:// 前缀）粘进导入订阅框被拒。已修：核心层 classifyImportInput 智能识别——http/https 单链接=订阅拉取；vmess/vless/trojan/ss/hysteria2/tuic/socks 链接、裸 base64 vmess、裸 vmess JSON、多行链接=直接解析添加；识别不了才报错并列支持格式。
@@ -55,3 +56,8 @@
 - [ ] Actions 双构建实跑结果（待主代理浏览器推送后看）；Kotlin 签名以 CI javap/编译结果为准，失败需按日志修。
 - [ ] 真实订阅节点连通、安卓真机 VPN、Windows 真机连接（待用户测试订阅/真机）；本机沙箱外网出口受限，example.com 经代理未通不作配置结论。
 - [ ] iOS/鸿蒙仍待开发者账号。
+
+## 2026-12-29 v0.3.1 性能优化（用户实测速度慢+系统卡）
+- 核心配置：log warn、DNS 分流（国内域名本地解析/其余远程DoH）、prefer_ipv4、乐观DNS缓存+store_dns、sniff action、tcp_fast_open、规则集7天更新、urltest idle_timeout、cache.db 可写目录；multiplex 可选默认关。附带修 Reality 无 fp 缺 uTLS 拒启动。
+- UI：全页每秒重绘改局部刷新、流量改 /traffic 流式零轮询、测延迟限并发8、子进程日志限流、ProxyOverride 补 127.*、HttpClient 复用。
+- 验证：核心单测 66/66、sing-box check 11/11、本地 VMess e2e 吞吐新旧均 ~1.2-1.6GB/s（回环饱和无差异）；Windows 真机速度/卡顿待用户复测。

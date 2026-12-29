@@ -1,1 +1,24 @@
-{"string":[{"name":"module_desc","value":"cnm13 威软科技多核心代理客户端"},{"name":"EntryAbility_desc","value":"cnm13 主入口"},{"name":"EntryAbility_label","value":"cnm13"}]}
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "cnm13 威软科技多核心代理客户端"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "cnm13 主入口"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "cnm13"
+    },
+    {
+      "name": "VpnExtension_desc",
+      "value": "cnm13 VPN 隧道扩展"
+    },
+    {
+      "name": "VpnExtension_label",
+      "value": "cnm13 VPN"
+    }
+  ]
+}

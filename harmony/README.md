@@ -1,12 +1,61 @@
-# cnm13 鸿蒙端（ArkTS）— 第一期骨架
+# cnm13 鸿蒙端（ArkTS）— 骨架补齐（未构建、未分发）
 
 威软科技多核心代理客户端 cnm13 的鸿蒙 NEXT 原生端。视觉与交互对齐
 Flutter 版（Windows/Android/iOS）：**默认亮色、可切换深色/跟随系统**，
 logo 为红色旋形 C+13。
 
-> **状态：代码骨架，未构建、未真机验证。** 本机无鸿蒙 SDK /
-> DevEco Studio，以下代码未编译过，不要声称构建通过。连接按钮只
-> 切换界面状态，不建立真实 VPN 连接。
+> **状态实话：代码骨架，不能编译出可安装的包，更不能上架。**
+> 缺三样硬东西，缺一不可：
+>
+> 1. **华为开发者账号**（实名认证）+ AppGallery Connect 应用与
+>    签名证书/Profile。无账号无签名，无法真机安装验证。
+> 2. **VPN 权限资格审核**：鸿蒙 VPN Kit 建 TUN 需 VPN 权限资质，
+>    须以开发者账号提交审核。未获批前扩展不会被系统拉起、
+>    无法建立 TUN、无法上架/分发。
+> 3. **DevEco Studio + 鸿蒙 SDK** 构建环境，且 sing-box 核心
+>    （GPL-3.0）尚未交叉编译为鸿蒙 `.so`。
+>
+> 本机无 DevEco / 鸿蒙 SDK，以下代码**未经编译、未真机验证**。
+> 连接按钮走真实核心边界（`core/VpnCore.ets`），核心未接入时
+> 明确报错、状态保持未连接，不切换假状态。不要声称鸿蒙版已完成。
+
+## 已补齐的真实逻辑（逻辑层已用 Node 等价测试）
+
+- **页面**（`pages/Index.ets`）：节点列表（空状态、无示例假节点）、
+  导入订阅面板、四模式切换（全局/绕过大陆/规则/直连）、
+  主题亮/深/跟随系统（系统深色由 EntryAbility 写 AppStorage）、
+  节点选中/删除、更新订阅、本地持久化（主题/模式/节点/订阅地址）。
+- **订阅解析**（`core/Subscription.ets`，纯逻辑）：节点链接
+  vmess/vless/trojan/ss/hysteria2/tuic/socks、裸 base64 vmess、
+  多行批量、base64 订阅体递归、sing-box JSON outbounds、
+  Clash YAML proxies 子集（扁平键值 + ws-opts/reality-opts/headers
+  一层嵌套；锚点/流式映射不支持，解析不到明确报错）。
+  口径与 Dart 核心 `packages/cnm13_core/lib/src/parse.dart` 对齐。
+- **订阅拉取**（`core/SubscriptionFetch.ets`）：NetworkKit http
+  拉取 + `subscription-userinfo` 流量/到期头解析，非 200 抛错。
+- **配置生成**（`core/ConfigGen.ets`）：与 Dart 版
+  `config_gen.dart` 逐项对齐 sing-box 1.14 字段——dns 段、
+  `route.default_domain_resolver`（1.12+ 必填）、远程规则集
+  geosite-cn/geoip-cn（+规则模式 ads 集）经 http_clients 走代理、
+  WireGuard endpoints、TUN address 172.19.0.1/30、
+  Clash API + cache_file、Hysteria2 obfs、SOCKS version 5、
+  节点 tag 全 id 防撞。全局/直连不带规则集（防启动先拉规则集
+  把核心卡死，Dart 版实测结论）。
+- **VPN 扩展骨架**（`ets/vpnextension/VpnExtensionAbility.ets` +
+  `module.json5` 的 `extensionAbilities` type `vpn` 声明）：
+  生命周期、建 TUN 目标实现注释、权限说明；现状 `setupTun`
+  明确抛错。
+- **权限声明**（`module.json5`）：`ohos.permission.INTERNET`、
+  `ohos.permission.GET_NETWORK_INFO`。VPN 本身不是普通
+  permission，靠扩展声明 + 资质审核，不要编造权限名。
+
+逻辑层验证口径：`Subscription.ets`/`ConfigGen.ets`/`NodeModel.ets`
+是无 Kit 依赖的纯 TS 子集，2026-12-29 用 Node
+`--experimental-transform-types` 跑等价测试 31 项全过
+（各协议链接、base64 订阅、Clash 子集、sing-box JSON、四模式
+配置字段）。**这不等于 ArkTS 编译通过**：ArkUI 组件、Kit API
+（http/preferences/VpnExtensionAbility）、严格模式类型规则
+都未经 DevEco 验证。
 
 ## 目录
 
@@ -18,54 +67,52 @@ harmony/
 └── entry/
     ├── build-profile.json5 / oh-package.json5 / hvigorfile.ts
     └── src/main/
-        ├── module.json5                模块配置与权限声明
+        ├── module.json5                模块配置、VPN 扩展与权限声明
         ├── ets/
-        │   ├── entryability/EntryAbility.ets   入口 Ability
-        │   ├── pages/Index.ets                 主界面（状态/四模式/节点列表/主题切换）
+        │   ├── entryability/EntryAbility.ets     入口 Ability（系统深色同步）
+        │   ├── vpnextension/VpnExtensionAbility.ets  VPN 扩展骨架
+        │   ├── pages/Index.ets                   主界面（状态/四模式/节点/导入/主题）
         │   └── core/
-        │       ├── NodeModel.ets       节点/订阅/模式/主题等数据模型（与 Dart 核心对齐）
-        │       └── ConfigGen.ets       节点 → sing-box JSON 配置生成骨架
+        │       ├── NodeModel.ets         节点/订阅/模式/主题数据模型
+        │       ├── Subscription.ets      订阅/链接解析（纯逻辑）
+        │       ├── SubscriptionFetch.ets 订阅拉取（NetworkKit http）
+        │       ├── ConfigGen.ets         sing-box 1.14 配置生成
+        │       ├── Store.ets             preferences 持久化
+        │       └── VpnCore.ets           核心桥（未接入明确报错）
         └── resources/base/             字符串/颜色/页面清单
 ```
 
 ## 构建与运行（需自行准备环境）
 
-1. 安装 **DevEco Studio**（华为官方 IDE，含鸿蒙 SDK / hvigor / ohpm），
-   版本与目标 API 以华为开发者官网当前要求为准。
+1. 安装 **DevEco Studio**（华为官方 IDE，含鸿蒙 SDK / hvigor /
+   ohpm），版本与目标 API 以华为开发者官网当前要求为准。
 2. 用 DevEco Studio 打开本目录（`harmony/`），按 IDE 提示对齐
    `build-profile.json5` 中的 `targetSdkVersion` /
-   `compatibleSdkVersion`（骨架里写的是占位值）。
-3. 注册 **华为开发者账号** 并实名认证；在 AppGallery Connect 创建应用、
-   配置签名证书与 Profile，填入 `build-profile.json5` 的
-   `signingConfigs`（骨架为空，未签名无法真机安装）。
-4. 连接鸿蒙真机或使用模拟器，Run `entry` 模块。
+   `compatibleSdkVersion`（骨架里写的是占位值），并逐项修
+   ArkTS 编译错误（重点核：Kit API 符号名、Record/可选字段、
+   `getContext` 与 `getUIContext().getHostContext()` 取舍、
+   删除按钮点击是否冒泡整行）。
+3. 注册**华为开发者账号**并实名认证；在 AppGallery Connect
+   创建应用、配置签名证书与 Profile，填入 `build-profile.json5`
+   的 `signingConfigs`（骨架为空，未签名无法真机安装）。
+4. 申请 **VPN 权限资格**并按审核要求补齐声明；交叉编译
+   sing-box 鸿蒙 `.so`（或 NAPI 封装 libbox），按
+   `core/VpnCore.ets` 文件头清单接核心（TUN fd 交接、
+   protect 防回环、Clash API 流量统计）。
+5. 连接鸿蒙真机 Run `entry` 模块，验导入/连接/断开/切网/主题。
 
-## 硬约束（提前说清）
+## 未验证清单
 
-- **VPN 权限需审核**：鸿蒙 VPN Kit（NetworkKit）建立 TUN 需要
-  VPN 权限资格，须以华为开发者账号提交资质审核；未获批前无法
-  建立 TUN、无法上架/分发。第二期接核心时按官方文档在
-  `module.json5` 补 VPN 类型 `extensionAbilities` 与对应权限，
-  不要在骨架阶段随意声明。
-- **无账号则只能出代码**：没有华为开发者账号与签名，无法真机
-  验证（与 iOS 端同理，见 `../docs/ARCHITECTURE.md`）。
-- **核心接入（第二期）**：sing-box 交叉编译为鸿蒙 `.so`（或经
-  NAPI 封装），VPN Kit 建 TUN 后把 fd 交给核心；`ConfigGen.ets`
-  中 TUN inbound 目前只是占位结构，fd 注入方式接核心时定稿。
-- **许可证**：核心 sing-box 为 GPL-3.0，客户端须保留署名并按
-  GPL-3.0 分发（见 `../docs/ARCHITECTURE.md`）。
+- [ ] 全部 ArkTS 代码未经 DevEco Studio 编译（Kit API 以 SDK 声明为准修）
+- [ ] `module.json5` extensionAbilities 字段未经构建 schema 校验
+- [ ] VPN 权限资格未申请，扩展未被系统拉起过
+- [ ] sing-box 鸿蒙 `.so` 未构建，`VpnCore.startTunnel` 仍抛错占位
+- [ ] 订阅拉取/持久化/跟随系统主题未真机验证
+- [ ] logo 资产未放入 `resources/base/media/`（顶栏仍是占位圆），
+      `app.json5` / `module.json5` 的 `icon` 未补
+- [ ] `bundleName` 仍为占位 `org.weiruan.cnm13`，定稿后四端统一
+- [ ] 测延迟未实现（节点延迟显示「未测速」，不造假数据）
+- [ ] 与 Dart 核心共用配置生成测试用例逐协议对拍（现为字段级对齐）
 
-## TODO（接手时逐项核对）
-
-- [ ] DevEco Studio 打开工程，修编译错误（ArkTS 严格模式下
-      `ConfigGen.ets` 的可选字段/Record 用法重点核）
-- [ ] logo 资产：把 `cnm13-plan/logo/cnm13-logo-transparent.png`
-      放入 `entry/src/main/resources/base/media/`，在
-      `app.json5` / `module.json5` 补 `icon`，`Index.ets` 顶栏
-      占位圆换 `Image($r('app.media.xxx'))`
-- [ ] `bundleName` 定稿（现占位 `org.weiruan.cnm13`）
-- [ ] 主题选择持久化（preferences）+ 跟随系统读系统深色状态
-- [ ] 订阅导入（Clash YAML / sing-box JSON / 通用订阅 / 分享链接 /
-      `cnm13://`）、节点增删改、测延迟
-- [ ] 与 Dart 核心共用配置生成测试用例，逐协议对拍输出
-- [ ] VPN Kit 权限申请 + sing-box `.so` 接入（第二期）
+许可证：核心 sing-box 为 GPL-3.0，客户端须保留署名并按
+GPL-3.0 分发（见 `../docs/ARCHITECTURE.md`）。
