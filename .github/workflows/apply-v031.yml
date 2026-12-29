@@ -1,0 +1,33 @@
+name: apply-v031
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack v0.3.1 over main
+        run: |
+          set -e
+          rm -rf /tmp/src && mkdir -p /tmp/src
+          unzip -q cnm13-source-v0.3.1.zip -d /tmp/src
+          SRC=$(find /tmp/src -maxdepth 2 -name pubspec.yaml -printf '%h\n' | head -1)
+          echo "SRC=$SRC"
+          ls "$SRC"
+          echo '===BUILDYML-DIFF-START==='
+          diff -u .github/workflows/build.yml "$SRC/.github/workflows/build.yml" || true
+          echo '===BUILDYML-DIFF-END==='
+          echo '===PROGRESS-HEAD==='
+          head -60 "$SRC/PROGRESS.md" || true
+          echo '===README-HEAD==='
+          head -40 "$SRC/README.md" || true
+          rsync -a --exclude='.git/' --exclude='.github/workflows/' "$SRC"/ ./
+          rm -f cnm13-source-v0.3.1.zip .github/workflows/apply-v031.yml
+          git config user.name github-actions
+          git config user.email actions@github.com
+          git add -A
+          git status --short
+          git commit -m 'feat: cnm13 v0.3.1 [skip ci]'
+          git push
