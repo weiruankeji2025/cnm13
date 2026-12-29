@@ -1,0 +1,28 @@
+name: release-v081
+on: workflow_dispatch
+permissions:
+  contents: write
+  actions: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env: {GH_TOKEN: "${{ github.token }}"}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download artifacts from latest successful build and publish v0.8.1
+        run: |
+          set -e
+          ls -R dist | head -60
+          RID=$(gh run list -w build.yml -s success -L 1 --json databaseId,headSha,createdAt -q '.[0].databaseId')
+          gh run list -w build.yml -s success -L 1 --json databaseId,headSha,createdAt
+          echo "build run=$RID"
+          mkdir -p dl out
+          gh run download $RID -D dl
+          find dl -type f | sort
+          cp dl/cnm13-windows-x64/cnm13-windows-x64.zip out/cnm13-v0.8.1-windows-x64.zip
+          cp dl/cnm13-android/cnm13-android.apk out/cnm13-v0.8.1-android.apk
+          cp dl/cnm13-ohos-source/cnm13-ohos-source.zip out/cnm13-v0.8.1-ohos-source.zip
+          cp dl/cnm13-ios-source/cnm13-ios-source.zip out/cnm13-v0.8.1-ios-source.zip
+          ls -lh out/
+          gh release create v0.8.1 out/* --title 'cnm13 v0.8.1 — 托盘点不开修复（Windows 双核心：sing-box + Xray）' --notes-file dist/v0.8.1/RELEASE-NOTES.md --latest
+          gh release view v0.8.1 --json tagName,isLatest,assets -q '.'
