@@ -1,0 +1,32 @@
+name: release-v082
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish v0.8.2 release from latest successful build
+        run: |
+          set -e
+          grep -q 'version: 0.8.2' pubspec.yaml
+          RUN_ID=$(gh run list --workflow build.yml --branch main --status success --limit 1 --json databaseId,headSha,createdAt,displayTitle --jq '.[0] | "\(.databaseId) \(.headSha) \(.createdAt) \(.displayTitle)"')
+          echo "build run: $RUN_ID"
+          RUN_NUM=$(echo "$RUN_ID" | awk '{print $1}')
+          test -n "$RUN_NUM"
+          rm -rf /tmp/art && mkdir -p /tmp/art
+          gh run download "$RUN_NUM" --dir /tmp/art
+          find /tmp/art -type f | sort
+          ls -lh /tmp/art/windows-x64/cnm13-windows-x64.zip /tmp/art/android-apk/cnm13-android.apk /tmp/art/ios-ipa-unsigned/cnm13-ios-unsigned.ipa /tmp/art/harmony-hap-unsigned/cnm13-harmony-unsigned.hap
+          if gh release view v0.8.2 >/dev/null 2>&1; then
+            gh release upload v0.8.2 /tmp/art/windows-x64/cnm13-windows-x64.zip /tmp/art/android-apk/cnm13-android.apk /tmp/art/ios-ipa-unsigned/cnm13-ios-unsigned.ipa /tmp/art/harmony-hap-unsigned/cnm13-harmony-unsigned.hap --clobber
+            gh release edit v0.8.2 --latest --title 'cnm13 v0.8.2 — 账号同步 405 与托盘修复' --notes-file dist/v0.8.2/RELEASE-NOTES.md
+          else
+            gh release create v0.8.2 /tmp/art/windows-x64/cnm13-windows-x64.zip /tmp/art/android-apk/cnm13-android.apk /tmp/art/ios-ipa-unsigned/cnm13-ios-unsigned.ipa /tmp/art/harmony-hap-unsigned/cnm13-harmony-unsigned.hap --latest --title 'cnm13 v0.8.2 — 账号同步 405 与托盘修复' --notes-file dist/v0.8.2/RELEASE-NOTES.md
+          fi
+          gh release view v0.8.2 --json tagName,name,isLatest,url,assets --jq '{tag:.tagName,name:.name,isLatest:.isLatest,url:.url,assets:[.assets[]|{name,size}]}'
