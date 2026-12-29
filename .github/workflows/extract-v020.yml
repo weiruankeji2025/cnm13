@@ -22,9 +22,10 @@ jobs:
           count=$(find /tmp/cnm13-extract -type f | wc -l)
           echo "extracted file count: $count"
           find /tmp/cnm13-extract -type f | sort
-          test "$count" -eq 92
-          find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          test "$count" -eq 53
           cp -a /tmp/cnm13-extract/. .
+          rm -f cnm13-source-v0.2.0.zip .github/workflows/extract-v020.yml
+          echo "tracked files after overlay: $(git ls-files | wc -l)"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
