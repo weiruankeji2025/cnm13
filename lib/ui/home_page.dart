@@ -362,7 +362,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _checkUpdate({bool silent = false}) async {
-    final result = await _bridge.checkUpdate('0.8.1');
+    final result = await _bridge.checkUpdate('0.8.2');
     if (!mounted) return;
     if (result == null) {
       if (!silent) _showMessage('已是最新版（或检查更新失败，网络不通时稍后再试）');
@@ -914,7 +914,7 @@ class _HomePageState extends State<HomePage> {
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 8, 8, 16),
               child: Text(
-                'sing-box v1.14.12\nXray v26.12.22\ncnm13 v0.8.1',
+                'sing-box v1.14.12\nXray v26.12.22\ncnm13 v0.8.2',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant),
               ),
@@ -3331,7 +3331,7 @@ class _HomePageState extends State<HomePage> {
               }),
               ListTile(
                 title: const Text('立即检查更新'),
-                subtitle: const Text('当前 v0.8.1'),
+                subtitle: const Text('当前 v0.8.2'),
                 trailing: const Icon(Icons.system_update_outlined),
                 onTap: () => _checkUpdate(),
               ),
@@ -3437,7 +3437,7 @@ class _HomePageState extends State<HomePage> {
               ),
               const SizedBox(height: 8),
               Text(
-                'cnm13 v0.8.1 · 威软科技多核心代理客户端\n'
+                'cnm13 v0.8.2 · 威软科技多核心代理客户端\n'
                 '核心 sing-box（GPL-3.0）+ Xray-core（MPL-2.0，Windows）\n'
                 '不内置节点、不卖节点，请自备订阅或节点链接。',
                 style: TextStyle(

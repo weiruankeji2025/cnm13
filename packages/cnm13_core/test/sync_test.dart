@@ -211,6 +211,21 @@ void main() {
   });
 
   group('REST 客户端与完整同步（假服务器）', () {
+    test('默认 base 走 /index.php/wp-json/（根路径 PUT/DELETE 被 nginx 405）',
+        () async {
+      final seen = <String>[];
+      final client = SyncClient(transport: (method, uri, headers, body) async {
+        seen.add('$method $uri');
+        return (status: 200, body: jsonEncode({'version': 1}));
+      });
+      await client.putBlob('tok', 0, 'cipher');
+      await client.deleteAccount('tok');
+      expect(seen, [
+        'PUT https://weiruan.org/index.php/wp-json/cnm13-sync/v1/blob',
+        'DELETE https://weiruan.org/index.php/wp-json/cnm13-sync/v1/account',
+      ]);
+    });
+
     test('performSync 拉合并传 + 409 重试', () async {
       final mk = secureRandomBytes(32);
       var serverVersion = 1;

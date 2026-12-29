@@ -318,11 +318,15 @@ Future<({int status, String body})> _ioTransport(
   }
 }
 
-/// 同步服务器客户端。base 默认 weiruan.org REST 路由
-/// （固定链接带 index.php，rest_route 形式最稳）。
+/// 同步服务器客户端。base 默认 weiruan.org REST 路由。
+/// 必须走 /index.php/wp-json/ 形式：站点 nginx 对根路径 /
+/// 只放行 GET/POST，PUT/DELETE 打到 /?rest_route=... 会被
+/// nginx 直接 405 拦下、根本进不了 WordPress（v0.8.1 真机
+/// 同步 405 根因，2026-12-29 实测：PUT /?rest_route=/cnm13-sync/v1/blob
+/// 回 nginx 405，PUT /index.php/wp-json/cnm13-sync/v1/blob 正常进 WP）。
 class SyncClient {
   SyncClient({
-    this.baseUrl = 'https://weiruan.org/?rest_route=/cnm13-sync/v1',
+    this.baseUrl = 'https://weiruan.org/index.php/wp-json/cnm13-sync/v1',
     SyncTransport? transport,
   }) : _transport = transport ?? _ioTransport;
 
@@ -350,7 +354,7 @@ class SyncClient {
         _uri(path),
         {
           'Content-Type': 'application/json',
-          'User-Agent': 'cnm13/0.8.1',
+          'User-Agent': 'cnm13/0.8.2',
           if (token != null) 'Authorization': 'Bearer $token',
         },
         body == null ? null : jsonEncode(body),

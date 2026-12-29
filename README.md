@@ -6,7 +6,7 @@
 双核心：开源 [sing-box](https://github.com/SagerNet/sing-box)（GPL-3.0，默认）+
 [Xray-core](https://github.com/XTLS/Xray-core)（MPL-2.0，Windows 第二核心，设置里切换），均保留署名。界面与代码为自有实现，不照搬任何现有客户端。
 
-> 状态：v0.8.1（托盘修复：单击托盘图标恢复窗口、单实例唤醒、诊断日志；v0.8.0 Xray 双核心与此前全部功能保留）。核心单测 142/142。Windows 内置 sing-box+Xray 双子进程、Android libbox+VpnService（只有 sing-box）；后续完善路线图见 dist/ROADMAP.md。
+> 状态：v0.8.2（账号同步 405 修复：同步接口改走 /index.php/wp-json/，根路径 PUT/DELETE 被 nginx 拦截；托盘修复/Xray 双核心与此前全部功能保留）。核心单测 143/143。Windows 内置 sing-box+Xray 双子进程、Android libbox+VpnService（只有 sing-box）；后续完善路线图见 dist/ROADMAP.md。
 > 鸿蒙「卓易通」兼容说明：卓易通是鸿蒙上的安卓兼容容器，可尝试装 cnm13 安卓 arm64 包；据用户反馈，容器内 VPN 大概率只覆盖容器里的安卓应用，鸿蒙原生应用不走隧道。cnm13 安卓版真机与卓易通均未实测，不要当已验证可用；鸿蒙原生应用需等鸿蒙原生版（待华为开发者账号与 VPN 权限审核）。
 > 真实订阅节点连通与真机 VPN 待用户复测，不要当稳定版日常用。
 
@@ -113,14 +113,3 @@ UI 构建需 Flutter SDK，见 [docs/BUILD.md](docs/BUILD.md)。
   构建链风险都大；本版安卓保持 sing-box，选 Xray 时连接提示切回。
 - Xray 下 TUN 暂不可用（路线图第 4 项），Mux/TFO/TLS Fragment 是
   sing-box 专有设置、Xray 下忽略。核心选择是设备专属设置，不同步。
-
-## Code signing policy
-
-Free code signing for this project is provided by the [SignPath Foundation](https://signpath.org/), and signing is performed using [SignPath.io](https://signpath.io/).
-
-- **Signed artifacts:** Windows builds / release binaries of cnm13 published from this repository.
-- **Approver:** The repository owner (weiruankeji2025) approves each signing request; only builds from this repository's source code are signed.
-
-### Privacy
-
-cnm13 does not collect user data. Optional account sync uses zero-knowledge encryption: synced data is encrypted on the client before upload and cannot be read by the server.

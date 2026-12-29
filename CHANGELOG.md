@@ -1,5 +1,27 @@
 # 更新日志
 
+## v0.8.2（2026-12-29）账号同步 405 + 托盘 UIPI 修复
+
+- 托盘真机再修复：v0.8.1 最小化进托盘后进程活着能连接，但
+  单击/双击/右键全无反应。根因是管理员运行时的 UIPI 拦截：
+  Explorer（中等完整性）投递的托盘回调消息（WM_APP+1）被
+  Windows 在高完整性窗口处丢弃，同进程的隐藏命令却能到，
+  所以「进得去、出不来」。与 tray_manager/nativeapi 已知
+  问题 #110 症状一致，照其修复用 ChangeWindowMessageFilterEx
+  放行托盘回调/命令/TaskbarCreated 三条消息；诊断日志新增
+  管理员状态与放行结果。右键菜单前台化加 AttachThreadInput
+  借前台权，防菜单一闪即关。真机待复测（管理员与普通
+  两种启动方式都测：单击恢复、右键菜单）。
+
+- 真机反馈修复：已登录点「立即同步」报「同步服务器错误（405）」。
+  根因不在插件路由：客户端 base 用 https://weiruan.org/?rest_route=...
+  形式，同步上传是 PUT /blob、注销账号是 DELETE /account，而站点
+  nginx 对根路径 / 只放行 GET/POST，PUT/DELETE 被 nginx 直接
+  405 拦下、根本进不了 WordPress（注册/登录/拉取是 POST/GET 所以正常）。
+- 客户端 base 改走 https://weiruan.org/index.php/wp-json/cnm13-sync/v1，
+  实测 PUT/DELETE 该形式正常进 WP（未登录回 401 而非 405）。
+- 核心单测 143/143（新增默认 base 回归测试 1 项）。
+
 ## v0.8.1（2026-12-29）托盘点不开修复
 
 - 真机反馈修复：关窗进托盘后单击/双击图标恢复不了窗口。根因是

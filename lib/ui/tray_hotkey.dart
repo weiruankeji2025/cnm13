@@ -13,6 +13,15 @@
 /// 托盘窗口的窗口过程用系统 DefWindowProc，托盘回调/热键/命令消息
 /// 都在 GetMessage 队列里截获处理，不需要 Dart 回调进窗口过程。
 ///
+/// v0.8.2 真机根因（管理员运行 UIPI 拦截）：用户以管理员身份运行
+/// cnm13 时，Explorer（中等完整性）PostMessage 的托盘回调
+/// （WM_APP+1）被 Windows UIPI 在高完整性窗口处直接丢弃——同进程
+/// 的隐藏命令能到、进程活着能连接，但单击/双击/右键全无反应。
+/// 这与 tray_manager/nativeapi 的已知问题 #110 症状完全一致，
+/// 其修复同样是 ChangeWindowMessageFilterEx 放行回调消息。
+/// 本实现照此放行托盘回调/命令/TaskbarCreated 三条消息，
+/// 并在诊断日志记录是否管理员运行与放行结果。
+///
 /// 非 Windows 平台本文件所有入口直接返回不支持，安卓端不受影响。
 library;
 
@@ -64,6 +73,7 @@ const int _modNoRepeat = 0x4000;
 const int _hotkeyId = 1;
 const int _trayIconId = 1;
 const int _errorHotkeyAlreadyRegistered = 1409;
+const int _msgfltAllow = 1; // MSGFLT_ALLOW：UIPI 放行该消息
 
 // 主 isolate → 托盘 isolate 命令码（PostMessage wParam）。
 const int _cmdUpdateState = 1;
@@ -513,6 +523,19 @@ class _Win32 {
     registerWindowMessage = user32.lookupFunction<
         Uint32 Function(Pointer<Uint16>),
         int Function(Pointer<Uint16>)>('RegisterWindowMessageW');
+    changeWindowMessageFilterEx = user32.lookupFunction<
+        Int32 Function(Pointer<Void>, Uint32, Uint32, Pointer<Void>),
+        int Function(Pointer<Void>, int, int, Pointer<Void>)>(
+        'ChangeWindowMessageFilterEx');
+    getForegroundWindow = user32.lookupFunction<Pointer<Void> Function(),
+        Pointer<Void> Function()>('GetForegroundWindow');
+    attachThreadInput = user32.lookupFunction<
+        Int32 Function(Uint32, Uint32, Int32),
+        int Function(int, int, int)>('AttachThreadInput');
+    getCurrentThreadId = kernel32
+        .lookupFunction<Uint32 Function(), int Function()>('GetCurrentThreadId');
+    isUserAnAdmin = shell32
+        .lookupFunction<Int32 Function(), int Function()>('IsUserAnAdmin');
     getCursorPos = user32.lookupFunction<Int32 Function(Pointer<Uint8>),
         int Function(Pointer<Uint8>)>('GetCursorPos');
     createPopupMenu = user32.lookupFunction<Pointer<Void> Function(),
@@ -612,6 +635,12 @@ class _Win32 {
   late final int Function(Pointer<Void>, int, int, int) registerHotKey;
   late final int Function(Pointer<Void>, int) unregisterHotKey;
   late final int Function(Pointer<Uint16>) registerWindowMessage;
+  late final int Function(Pointer<Void>, int, int, Pointer<Void>)
+      changeWindowMessageFilterEx;
+  late final Pointer<Void> Function() getForegroundWindow;
+  late final int Function(int, int, int) attachThreadInput;
+  late final int Function() getCurrentThreadId;
+  late final int Function() isUserAnAdmin;
   late final int Function(Pointer<Uint8>) getCursorPos;
   late final Pointer<Void> Function() createPopupMenu;
   late final int Function(Pointer<Void>, int, int, Pointer<Uint16>) appendMenu;
@@ -704,6 +733,14 @@ class _TrayLoop {
         throw StateError('CreateWindowEx 失败，错误码 ${win.getLastError()}');
       }
 
+      // UIPI 放行（v0.8.2 根因修复）：管理员运行时 Explorer 的
+      // 托盘回调消息会被 UIPI 丢弃，必须显式放行回调/命令消息，
+      // 否则图标在、进程活、点击全无反应。非管理员运行时放行
+      // 无副作用。结果与管理员状态落诊断日志便于真机核对。
+      _allowMessageThroughUipi(_trayCallbackMsg, 'trayCallback');
+      _allowMessageThroughUipi(_commandMsg, 'command');
+      trayDiagnosticLog('tray: isAdmin=${win.isUserAnAdmin() != 0}');
+
       _icon = _loadIcon();
       if (!_notifyIcon(_nimAdd)) {
         throw StateError('Shell_NotifyIcon 添加失败，错误码 ${win.getLastError()}');
@@ -717,6 +754,9 @@ class _TrayLoop {
           'mainHwnd=0x${_findMainWindow().address.toRadixString(16)}');
       _taskbarCreatedMsg =
           win.registerWindowMessage(taskbarCreated.ptr.cast<Uint16>());
+      if (_taskbarCreatedMsg != 0) {
+        _allowMessageThroughUipi(_taskbarCreatedMsg, 'taskbarCreated');
+      }
 
       var hotkeyError = 0;
       if (hotkeyEnabled) {
@@ -761,6 +801,19 @@ class _TrayLoop {
       windowTitle.free();
       taskbarCreated.free();
     }
+  }
+
+  /// ChangeWindowMessageFilterEx 放行一条消息穿过 UIPI：
+  /// 管理员（高完整性）运行时，Explorer（中等完整性）投递的
+  /// 托盘回调默认被系统丢弃，这是 v0.8.1 真机「进托盘后
+  /// 单击/双击/右键全无反应」的根因。失败只落日志不中断托盘。
+  void _allowMessageThroughUipi(int message, String name) {
+    final ok = win.changeWindowMessageFilterEx(
+            _hwnd, message, _msgfltAllow, nullptr) !=
+        0;
+    trayDiagnosticLog('tray: uipiAllow $name msg=0x'
+        '${message.toRadixString(16)} ok=$ok'
+        '${ok ? '' : ' err=${win.getLastError()}'}');
   }
 
   Pointer<Void> _loadIcon() {
@@ -1060,10 +1113,27 @@ class _TrayLoop {
     final y = point.readI32(4);
     point.free();
     // 标准托盘菜单手法：先把托盘窗口设为前台，菜单点外部才能正常关闭；
-    // TrackPopupMenu 返回后补发 WM_NULL。
+    // TrackPopupMenu 返回后补发 WM_NULL。托盘窗口是隐藏的 0x0 窗口，
+    // 直接 SetForegroundWindow 可能被前台锁定拒绝、菜单一闪即关，
+    // 故先 AttachThreadInput 到当前前台线程借前台权，菜单关闭后解除。
+    final foreground = win.getForegroundWindow();
+    var foregroundThread = 0;
+    if (foreground != nullptr) {
+      final pidMem = _Mem(4);
+      foregroundThread =
+          win.getWindowThreadProcessId(foreground, pidMem.ptr.cast<Uint32>());
+      pidMem.free();
+    }
+    final currentThread = win.getCurrentThreadId();
+    final attached = foregroundThread != 0 &&
+        foregroundThread != currentThread &&
+        win.attachThreadInput(currentThread, foregroundThread, 1) != 0;
     win.setForegroundWindow(_hwnd);
     final cmd = win.trackPopupMenu(
         menu, _tpmReturnCmd | _tpmRightButton, x, y, 0, _hwnd, nullptr);
+    if (attached) {
+      win.attachThreadInput(currentThread, foregroundThread, 0);
+    }
     win.postMessage(_hwnd, _wmNull, 0, 0);
     win.destroyMenu(menu);
     for (final mem in labelMems) {

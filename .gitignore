@@ -25,8 +25,6 @@ harmony/.hvigor/
 dist/*
 !dist/cover.png
 !dist/article.md
-!dist/experimental/
-!dist/experimental/**
 # 路线图/设计方案/各版本发布说明与文章稿必须入仓
 # （v0.5.0 曾因 dist 被忽略漏掉 RELEASE-NOTES 导致 release 失败）
 !dist/ROADMAP.md
@@ -35,6 +33,12 @@ dist/*
 dist/v*/*
 !dist/v*/RELEASE-NOTES.md
 !dist/v*/article-update.md
+# 实验版材料必须入仓（workflow 引用 add_packet_tunnel.rb）
+!dist/experimental/
+dist/experimental/*
+!dist/experimental/*.yml
+!dist/experimental/*.rb
+!dist/experimental/*.md
 *.apk
 *.aab
 *.zip
