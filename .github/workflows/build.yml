@@ -217,7 +217,7 @@ jobs:
           Invoke-WebRequest "$base/Xray-windows-64.zip.dgst" -OutFile xray.zip.dgst
           Get-Content xray.zip.dgst
           $dgst = Get-Content xray.zip.dgst -Raw
-          if ($dgst -notmatch 'SHA256=\s*([0-9a-fA-F]{64})') { throw 'dgst SHA256 not found' }
+          if ($dgst -notmatch 'SHA2-256=\s*([0-9a-fA-F]{64})') { throw 'dgst SHA256 not found' }
           $expected=$Matches[1].ToLower()
           $actual=(Get-FileHash xray.zip -Algorithm SHA256).Hash.ToLower()
           Write-Host "expected $expected"
@@ -236,6 +236,6 @@ jobs:
           Get-Item cnm13-windows.zip | Select-Object Name,Length
       - uses: actions/upload-artifact@v4
         with:
-          name: cnm13-windows
+          name: cnm13-windows-zip
           path: cnm13-windows.zip
           overwrite: true
