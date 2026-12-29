@@ -207,3 +207,35 @@ jobs:
           name: cnm13-windows-zip
           path: cnm13-windows-x64.zip
           if-no-files-found: error
+      - name: 内置 Xray 双核心 v26.12.22（官方下载 + SHA256 校验）并重新打包
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $ver='v26.12.22'
+          $base="https://github.com/XTLS/Xray-core/releases/download/$ver"
+          Invoke-WebRequest "$base/Xray-windows-64.zip" -OutFile xray.zip
+          Invoke-WebRequest "$base/Xray-windows-64.zip.dgst" -OutFile xray.zip.dgst
+          Get-Content xray.zip.dgst
+          $dgst = Get-Content xray.zip.dgst -Raw
+          if ($dgst -notmatch 'SHA256=\s*([0-9a-fA-F]{64})') { throw 'dgst SHA256 not found' }
+          $expected=$Matches[1].ToLower()
+          $actual=(Get-FileHash xray.zip -Algorithm SHA256).Hash.ToLower()
+          Write-Host "expected $expected"
+          Write-Host "actual   $actual"
+          if ($actual -ne $expected) { throw 'Xray SHA256 mismatch' }
+          Expand-Archive xray.zip -DestinationPath xray-extract -Force
+          Get-ChildItem xray-extract
+          $dst='windows/build/windows/x64/runner/Release'
+          Copy-Item xray-extract/xray.exe $dst -Force
+          Copy-Item xray-extract/geoip.dat $dst -Force
+          Copy-Item xray-extract/geosite.dat $dst -Force
+          if (Test-Path xray-extract/LICENSE) { Copy-Item xray-extract/LICENSE "$dst/XRAY-LICENSE.txt" -Force }
+          Get-ChildItem $dst | Select-Object Name,Length
+          if (Test-Path cnm13-windows.zip) { Remove-Item cnm13-windows.zip }
+          Compress-Archive -Path "$dst/*" -DestinationPath cnm13-windows.zip
+          Get-Item cnm13-windows.zip | Select-Object Name,Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cnm13-windows
+          path: cnm13-windows.zip
+          overwrite: true
