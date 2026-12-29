@@ -19,10 +19,10 @@ jobs:
           mkdir -p dl out
           gh run download $RID -D dl
           find dl -type f -exec ls -lh {} \;
-          cp dl/cnm13-windows-x64/cnm13-windows-x64.zip out/
-          cp dl/cnm13-android/app-arm64-v8a-release.apk out/
-          cp dl/cnm13-android/app-armeabi-v7a-release.apk out/
-          cp dl/cnm13-android/app-x86_64-release.apk out/
+          cp dl/cnm13-windows-zip/*.zip out/
+          cp dl/cnm13-android-arm64-v8a/*.apk out/
+          cp dl/cnm13-android-armeabi-v7a/*.apk out/
+          cp dl/cnm13-android-x86_64/*.apk out/
           ls -lh out/
           test "$(ls out | wc -l)" = 4
           gh release create v0.8.1 out/* --title 'cnm13 v0.8.1 — 托盘点不开修复（Windows 双核心：sing-box + Xray）' --notes-file dist/v0.8.1/RELEASE-NOTES.md --latest
