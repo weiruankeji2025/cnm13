@@ -48,6 +48,37 @@ jobs:
           cp /tmp/cnm13-ios-skeleton/PacketTunnel/* ios/PacketTunnel/
           cp /tmp/cnm13-ios-skeleton/Shared/TunnelConstants.swift ios/Shared/
           cp /tmp/cnm13-ios-skeleton/README.md ios/README.md
+      # 构建 #4 失败修复：Xcode 找不到 ios/Runner/Runner.entitlements。
+      # 仓内骨架可能不全/被 flutter create 覆盖，不再依赖骨架恢复，
+      # 显式生成两个 entitlements 到工程引用路径（CODE_SIGN_ENTITLEMENTS
+      # 相对 ios/ 的 Runner/Runner.entitlements 与
+      # PacketTunnel/PacketTunnel.entitlements），生成后逐个核存在。
+      - name: 生成 entitlements 到引用路径
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ios/Runner ios/PacketTunnel
+          for f in ios/Runner/Runner.entitlements ios/PacketTunnel/PacketTunnel.entitlements; do
+            cat > "$f" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+          	<key>com.apple.developer.networking.networkextension</key>
+          	<array>
+          		<string>packet-tunnel-provider</string>
+          	</array>
+          	<key>com.apple.security.application-groups</key>
+          	<array>
+          		<string>group.org.weiruan.cnm13</string>
+          	</array>
+          </dict>
+          </plist>
+          PLIST
+          done
+          ls -l ios/Runner/Runner.entitlements ios/PacketTunnel/PacketTunnel.entitlements
+          test -s ios/Runner/Runner.entitlements
+          test -s ios/PacketTunnel/PacketTunnel.entitlements
       - name: AppDelegate 注册 MethodChannel
         shell: bash
         run: |
@@ -116,7 +147,12 @@ jobs:
       # CI 不下载假核心；CoreEngine 占位会明确报错「核心尚未嵌入」。
       # 正式版在 macOS 本地 make lib_ios 构建后嵌入 PacketTunnel target。
       - name: 构建未签名 iOS App
-        run: flutter build ios --release --no-codesign
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 构建前再核引用路径真有文件，缺了在这步报清不等 Xcode
+          ls -l ios/Runner/Runner.entitlements ios/PacketTunnel/PacketTunnel.entitlements ios/PacketTunnel/Info.plist
+          flutter build ios --release --no-codesign
       - name: 打包未签名 IPA
         shell: bash
         run: |
