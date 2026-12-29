@@ -1,0 +1,29 @@
+name: import-v080
+on:
+  push:
+    paths: ['.github/workflows/import-v080.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unzip v0.8.0 source over repo
+        run: |
+          ls -la
+          unzip -o cnm13-source-v0.8.0.zip
+          rm -f cnm13-source-v0.8.0.zip
+          rm -f .github/workflows/import-v080.yml
+          ls -la
+          ls dist/v0.8.0/ || true
+      - name: Commit imported source
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git commit -m "feat: import v0.8.0 source (Xray dual-core Windows)" || echo "nothing to commit"
+          git push
