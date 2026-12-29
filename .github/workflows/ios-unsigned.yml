@@ -158,7 +158,7 @@ jobs:
           if [ ! -f ios/Podfile ]; then
             echo "ios/Podfile 不存在，写入标准 Podfile"
             cat > ios/Podfile <<'POD'
-          platform :ios, '13.0'
+          platform :ios, '15.0'
           ENV['COCOAPODS_DISABLE_STATS'] = 'true'
           project 'Runner', {'Debug' => :debug, 'Profile' => :release, 'Release' => :release}
           def flutter_root
