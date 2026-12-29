@@ -5,9 +5,18 @@
 威软科技多核心代理客户端。四端一致（Windows / Android / iOS / 鸿蒙），默认亮色主题（E 卡片网格风：图标导航+状态卡+节点卡片网格），深色为 H 品牌红黑风，可切换亮色/深色/跟随系统并记住选择。
 核心使用开源 [sing-box](https://github.com/SagerNet/sing-box)（GPL-3.0，保留署名）。界面与代码为自有实现，不照搬任何现有客户端。
 
-> 状态：v0.5.0（界面改版：用户选定 E 卡片网格做默认亮色、H 品牌红黑做深色；v0.4.0 对照 v2rayN 补齐的功能全部保留，含节点改名、搜索/排序/去重/批量/收藏/二维码、订阅备注分组自动更新、真延迟、PAC、DNS、日志、诊断、备份恢复、自启、检查更新、AnyTLS/HTTPUpgrade）。核心单测见发布说明。Windows 内置 sing-box 子进程、Android libbox+VpnService；功能对照与未做项见 dist/v0.4.0/FEATURE-CHECKLIST.md。界面效果图（非真机截图）见 dist/ui-redesign2/style-e.png 与 style-h.png。
+> 状态：v0.6.0（Windows 托盘与全局热键：托盘右键菜单、双击恢复、关窗最小化到托盘、热键默认 Ctrl+Shift+P 开关代理可改可关；v0.5.0 界面改版与 v0.4.0 对照 v2rayN 补齐的功能全部保留）。核心单测见发布说明。Windows 内置 sing-box 子进程、Android libbox+VpnService；后续完善路线图见 dist/ROADMAP.md。
 > 鸿蒙「卓易通」兼容说明：卓易通是鸿蒙上的安卓兼容容器，可尝试装 cnm13 安卓 arm64 包；据用户反馈，容器内 VPN 大概率只覆盖容器里的安卓应用，鸿蒙原生应用不走隧道。cnm13 安卓版真机与卓易通均未实测，不要当已验证可用；鸿蒙原生应用需等鸿蒙原生版（待华为开发者账号与 VPN 权限审核）。
 > 真实订阅节点连通与真机 VPN 待用户复测，不要当稳定版日常用。
+
+## 界面预览
+
+默认亮色为 E「卡片网格风」，深色为 H「品牌红黑风」，可切换亮色/深色/跟随系统。
+下图为界面效果图（设计渲染图，非真机截图），节点为示意数据。
+
+| 亮色（默认） | 深色 |
+| --- | --- |
+| ![cnm13 亮色界面效果图](docs/screenshots/ui-light-card-grid.png) | ![cnm13 深色界面效果图](docs/screenshots/ui-dark-red-black.png) |
 
 ## 功能（规划与进度）
 
@@ -24,7 +33,8 @@
 - [x] Android 分架构 APK（arm64-v8a/armeabi-v7a/x86_64 分包）
 - [x] iOS NetworkExtension 骨架代码、鸿蒙 ArkTS 页面与核心对接代码（均未编译，待开发者账号/权限审核）
 - [x] 订阅自动更新（备注/分组/间隔/全部更新）、节点改名/搜索/排序/去重/批量/二维码/备份恢复/诊断/测速（v0.4.0）
-- [ ] cnm13:// 一键导入、托盘/全局热键（插件链未验证，见对照清单）
+- [x] Windows 托盘最小化 + 全局热键（v0.6.0，Win32 原生实现零新依赖）
+- [ ] cnm13:// 一键导入；后续路线（Xray 双核心/正式签名安装包/TUN/账号同步等）见 dist/ROADMAP.md
 
 ## 结构
 
@@ -35,6 +45,8 @@ packages/cnm13_core/      核心逻辑 Dart 包（解析/配置生成/测延迟�
 harmony/                  鸿蒙 ArkTS 骨架
 docs/                     架构与构建说明
 assets/logo.png           Logo（红色旋形 C+13）
+docs/screenshots/         界面效果图（README 预览，非真机截图）
+dist/ROADMAP.md           完善路线图
 ```
 
 ## 开发

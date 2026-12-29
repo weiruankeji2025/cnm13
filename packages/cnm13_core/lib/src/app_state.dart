@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'desktop.dart';
 import 'node.dart';
 import 'policy.dart';
 
@@ -85,6 +86,13 @@ class AppSettings {
   NodeSortMode nodeSort;
   String logLevel; // warn / info / debug
 
+  /// 关闭窗口最小化到托盘（Windows，v0.6.0）；托盘不可用时自动失效走退出。
+  bool closeToTray;
+
+  /// 全局热键开关与规格（Windows，v0.6.0），如 Ctrl+Shift+P 开关代理。
+  bool hotkeyEnabled;
+  String hotkeySpec;
+
   AppSettings({
     this.mixedPort = 2080,
     this.allowLan = false,
@@ -101,6 +109,9 @@ class AppSettings {
     this.tlsFragment = false,
     this.nodeSort = NodeSortMode.defaultOrder,
     this.logLevel = 'warn',
+    this.closeToTray = true,
+    this.hotkeyEnabled = true,
+    this.hotkeySpec = 'Ctrl+Shift+P',
   });
 
   /// 设置校验：端口范围/DNS 非空/策略枚举，返回错误文案或 null。
@@ -117,6 +128,13 @@ class AppSettings {
     if (!strategies.contains(dnsStrategy)) return 'DNS 策略无效：$dnsStrategy';
     const levels = {'warn', 'info', 'debug'};
     if (!levels.contains(logLevel)) return '日志级别无效：$logLevel';
+    if (hotkeyEnabled) {
+      try {
+        HotkeySpec.parse(hotkeySpec);
+      } on FormatException catch (e) {
+        return '全局热键无效：${e.message}';
+      }
+    }
     return null;
   }
 
@@ -136,6 +154,9 @@ class AppSettings {
         'tlsFragment': tlsFragment,
         'nodeSort': nodeSort.name,
         'logLevel': logLevel,
+        'closeToTray': closeToTray,
+        'hotkeyEnabled': hotkeyEnabled,
+        'hotkeySpec': hotkeySpec,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> j) => AppSettings(
@@ -157,6 +178,12 @@ class AppSettings {
         nodeSort: NodeSortMode.values.asNameMap()[j['nodeSort']] ??
             NodeSortMode.defaultOrder,
         logLevel: j['logLevel'] as String? ?? 'warn',
+        closeToTray: j['closeToTray'] as bool? ?? true,
+        hotkeyEnabled: j['hotkeyEnabled'] as bool? ?? true,
+        // 旧存档无此字段或规格已损坏时回退默认，不让坏规格卡启动。
+        hotkeySpec:
+            HotkeySpec.tryParse(j['hotkeySpec'] as String? ?? '')?.toString() ??
+                HotkeySpec.defaultSpec.toString(),
       );
 }
 

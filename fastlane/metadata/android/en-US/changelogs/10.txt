@@ -1,0 +1,1 @@
+v0.6.0 Windows tray & global hotkey: tray right-click menu (show/hide, connect/disconnect, proxy mode, exit), double-click tray to restore, close-to-tray (toggleable), global hotkey Ctrl+Shift+P to toggle proxy (customizable, conflict warnings). Android unchanged; all v0.5.0 UI and features kept.

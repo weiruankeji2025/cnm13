@@ -25,6 +25,14 @@ harmony/.hvigor/
 dist/*
 !dist/cover.png
 !dist/article.md
+# 路线图/设计方案/各版本发布说明与文章稿必须入仓
+# （v0.5.0 曾因 dist 被忽略漏掉 RELEASE-NOTES 导致 release 失败）
+!dist/ROADMAP.md
+!dist/ACCOUNT-SYNC-DESIGN.md
+!dist/v*/
+dist/v*/*
+!dist/v*/RELEASE-NOTES.md
+!dist/v*/article-update.md
 *.apk
 *.aab
 *.zip

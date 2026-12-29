@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io' show exit;
+import 'dart:ui' show AppExitResponse;
 
 import 'package:cnm13_core/cnm13_core.dart' as core;
 import 'package:flutter/material.dart';
@@ -9,6 +11,7 @@ import 'core_bridge.dart';
 import 'persistence.dart';
 import 'system_proxy.dart';
 import 'theme.dart';
+import 'tray_hotkey.dart';
 
 /// 延迟着色：绿 <150ms，黄 150–399ms，红 >=400ms，未测为灰。
 Color latencyColor(BuildContext context, int? latencyMs) {
@@ -117,6 +120,13 @@ class _HomePageState extends State<HomePage> {
   bool _trafficInFlight = false;
   late final CoreBridge _bridge = widget.bridge ?? RealCoreBridge();
 
+  /// Windows 托盘/全局热键（v0.6.0）；非 Windows 或初始化失败为 null/
+  /// 未就绪，此时关窗走正常退出，绝不藏窗口。
+  WindowsTrayHotkey? _tray;
+  AppLifecycleListener? _lifecycleListener;
+  bool _trayBalloonShown = false;
+  bool _exiting = false;
+
   /// 断开/重连失败时清零时长与流量（只通知状态卡，不整页 setState）。
   void _resetLiveStats() {
     _connectedSince = null;
@@ -146,7 +156,12 @@ class _HomePageState extends State<HomePage> {
       bridge.restoreSettings(mode: _mode, tun: _tunEnabled);
     }
     _syncTimer();
+    // 关窗拦截：设置开启且托盘就绪时最小化到托盘，否则断开+落盘后退出。
+    _lifecycleListener = AppLifecycleListener(
+      onExitRequested: _onExitRequested,
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_initTray());
       _autoUpdateDueSubscriptions();
       if (_state.settings.checkUpdateOnStart) _checkUpdate(silent: true);
     });
@@ -167,6 +182,116 @@ class _HomePageState extends State<HomePage> {
         if (n.coreNode != null) n.coreNode!,
     ];
     unawaited(_saveWithFeedback());
+  }
+
+  /// 启动 Windows 托盘/全局热键；失败只提示，应用照常运行。
+  Future<void> _initTray() async {
+    if (!WindowsTrayHotkey.supported) return;
+    final tray = WindowsTrayHotkey(
+      onAction: _onTrayAction,
+      onHotkey: _onHotkeyPressed,
+      onError: (message) {
+        if (mounted) _showMessage(message);
+      },
+    );
+    _tray = tray;
+    final spec = core.HotkeySpec.tryParse(_state.settings.hotkeySpec) ??
+        core.HotkeySpec.defaultSpec;
+    await tray.start(
+      connected: _connected,
+      modeIndex: _mode.index,
+      modeLabels: [for (final m in ProxyMode.values) m.label],
+      hotkeyEnabled: _state.settings.hotkeyEnabled,
+      hotkey: spec,
+    );
+    if (tray.ready) _syncTray();
+  }
+
+  void _syncTray() {
+    _tray?.updateState(connected: _connected, modeIndex: _mode.index);
+  }
+
+  void _onTrayAction(core.TrayAction action, int? modeIndex) {
+    if (!mounted) return;
+    switch (action) {
+      case core.TrayAction.toggleConnection:
+        _toggleFromTrayOrHotkey();
+      case core.TrayAction.setMode:
+        if (modeIndex != null &&
+            modeIndex >= 0 &&
+            modeIndex < ProxyMode.values.length) {
+          unawaited(_setMode(ProxyMode.values[modeIndex]));
+        }
+      case core.TrayAction.exit:
+        unawaited(_exitApp());
+      case core.TrayAction.toggleWindow:
+        break; // 显示/隐藏由托盘侧直接处理
+    }
+  }
+
+  void _onHotkeyPressed() {
+    if (mounted) _toggleFromTrayOrHotkey();
+  }
+
+  /// 托盘/热键开关代理：没节点时把窗口叫出来说明原因，
+  /// 不在后台静默失败。
+  void _toggleFromTrayOrHotkey() {
+    if (!_connected && _nodes.isEmpty) {
+      _tray?.showWindow();
+      _showMessage('还没有节点，先导入订阅或添加节点再连接');
+      return;
+    }
+    unawaited(_toggleConnection());
+  }
+
+  /// 切换代理模式（主页胶囊与托盘菜单共用同一路径）。
+  Future<void> _setMode(ProxyMode mode) async {
+    try {
+      await _bridge.setProxyMode(mode);
+      if (mounted) setState(() => _mode = mode);
+      _state.mode = mode.coreMode;
+      _persist();
+      _syncTray();
+    } catch (e) {
+      if (mounted) _showError(e);
+      _syncTray(); // 失败时把托盘菜单打勾同步回真实模式
+    }
+  }
+
+  /// 关窗请求：托盘就绪且设置开启 → 藏到托盘继续运行；
+  /// 否则断开代理、落盘、移除托盘图标后正常退出。
+  Future<AppExitResponse> _onExitRequested() async {
+    if (core.shouldMinimizeToTray(
+      closeToTraySetting: _state.settings.closeToTray,
+      trayReady: _tray?.ready ?? false,
+    )) {
+      _tray!.hideWindow(balloon: !_trayBalloonShown);
+      _trayBalloonShown = true;
+      return AppExitResponse.cancel;
+    }
+    await _shutdownGracefully();
+    return AppExitResponse.exit;
+  }
+
+  /// 托盘菜单「退出」：断开+落盘+移除托盘后结束进程。
+  Future<void> _exitApp() async {
+    if (_exiting) return;
+    _exiting = true;
+    await _shutdownGracefully();
+    exit(0);
+  }
+
+  Future<void> _shutdownGracefully() async {
+    if (_connected) {
+      try {
+        await _bridge.disconnect();
+      } catch (_) {}
+      _connected = false;
+    }
+    try {
+      await widget.onSave();
+    } catch (_) {}
+    _tray?.shutdown();
   }
 
   /// 给节点列表套自定义名（改名覆盖层，订阅刷新后也命中）。
@@ -192,7 +317,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _checkUpdate({bool silent = false}) async {
-    final result = await _bridge.checkUpdate('0.5.0');
+    final result = await _bridge.checkUpdate('0.6.0');
     if (!mounted) return;
     if (result == null) {
       if (!silent) _showMessage('已是最新版（或检查更新失败，网络不通时稍后再试）');
@@ -383,6 +508,8 @@ class _HomePageState extends State<HomePage> {
   void dispose() {
     _timer?.cancel();
     _live.dispose();
+    _lifecycleListener?.dispose();
+    _tray?.shutdown();
     if (_connected) _bridge.disconnect();
     super.dispose();
   }
@@ -391,6 +518,7 @@ class _HomePageState extends State<HomePage> {
   /// 流量每 2 秒采一次，且只在主页可见时采，其它栏目不发请求。
   /// 速率按两次采样的真实间隔算，切栏目回来不会把积压流量算成尖峰。
   void _syncTimer() {
+    _syncTray(); // 连接/断开/重连后同步托盘菜单与提示文字
     _timer?.cancel();
     if (!_connected) return;
     _connectedSince ??= DateTime.now();
@@ -740,7 +868,7 @@ class _HomePageState extends State<HomePage> {
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 8, 8, 16),
               child: Text(
-                'sing-box\nv1.14.12\ncnm13 v0.5.0',
+                'sing-box\nv1.14.12\ncnm13 v0.6.0',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant),
               ),
@@ -1166,17 +1294,7 @@ class _HomePageState extends State<HomePage> {
               ButtonSegment(value: mode, label: Text(mode.label)),
           ],
           selected: {_mode},
-          onSelectionChanged: (selection) async {
-            final mode = selection.first;
-            try {
-              await _bridge.setProxyMode(mode);
-              if (mounted) setState(() => _mode = mode);
-              _state.mode = mode.coreMode;
-              _persist();
-            } catch (e) {
-              if (mounted) _showError(e);
-            }
-          },
+          onSelectionChanged: (selection) => _setMode(selection.first),
         ),
         Text(
           '系统代理 $proxyLabel',
@@ -3056,6 +3174,48 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
       ),
+      if (WindowsTrayHotkey.supported) ...[
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('托盘与热键（Windows）',
+                    style:
+                        TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                switchTile('关闭窗口最小化到托盘', '关窗后在托盘继续运行，双击托盘图标恢复；关掉则关窗退出',
+                    settings.closeToTray, (v) async {
+                  setState(() => settings.closeToTray = v);
+                  await _saveSettings(v ? '关窗最小化到托盘已开' : '关窗将直接退出');
+                }),
+                switchTile('全局热键', '在任意窗口按热键开关代理连接', settings.hotkeyEnabled,
+                    (v) async {
+                  final spec = core.HotkeySpec.tryParse(settings.hotkeySpec) ??
+                      core.HotkeySpec.defaultSpec;
+                  if (_tray?.ready ?? false) {
+                    final ok = await _tray!.updateHotkey(spec, enabled: v);
+                    if (!ok) {
+                      _showMessage('热键 $spec 注册失败，可能被其他程序占用');
+                      return;
+                    }
+                  }
+                  setState(() => settings.hotkeyEnabled = v);
+                  await _saveSettings(v ? '全局热键已开（$spec）' : '全局热键已关');
+                }),
+                ListTile(
+                  title: const Text('热键组合'),
+                  subtitle:
+                      Text('当前 ${settings.hotkeySpec}（点击修改，如 Ctrl+Shift+P）'),
+                  trailing: const Icon(Icons.keyboard_outlined),
+                  onTap: _editHotkey,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
       const SizedBox(height: 12),
       Card(
         child: Padding(
@@ -3083,7 +3243,7 @@ class _HomePageState extends State<HomePage> {
               }),
               ListTile(
                 title: const Text('立即检查更新'),
-                subtitle: const Text('当前 v0.5.0'),
+                subtitle: const Text('当前 v0.6.0'),
                 trailing: const Icon(Icons.system_update_outlined),
                 onTap: () => _checkUpdate(),
               ),
@@ -3187,7 +3347,7 @@ class _HomePageState extends State<HomePage> {
               ),
               const SizedBox(height: 8),
               Text(
-                'cnm13 v0.5.0 · 威软科技多核心代理客户端\n'
+                'cnm13 v0.6.0 · 威软科技多核心代理客户端\n'
                 '核心 sing-box（GPL-3.0）\n'
                 '不内置节点、不卖节点，请自备订阅或节点链接。',
                 style: TextStyle(
@@ -3201,6 +3361,87 @@ class _HomePageState extends State<HomePage> {
         ),
       ),
     ]);
+  }
+
+  /// 修改全局热键：先校验规格，再向系统注册；冲突则保留旧热键并提示，
+  /// 不保存坏规格、不崩溃。
+  Future<void> _editHotkey() async {
+    final settings = _state.settings;
+    final controller = TextEditingController(text: settings.hotkeySpec);
+    String? error;
+    final spec = await showDialog<core.HotkeySpec>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('全局热键组合'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: controller,
+                autofocus: true,
+                decoration: InputDecoration(
+                  border: const OutlineInputBorder(),
+                  hintText: '如 Ctrl+Shift+P',
+                  errorText: error,
+                  helperText: '必须含 Ctrl 或 Alt；主键支持字母/数字/F1-F12 等',
+                  helperMaxLines: 2,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final preset in const [
+                    'Ctrl+Shift+P',
+                    'Ctrl+Alt+P',
+                    'Ctrl+Shift+C',
+                    'Alt+F9',
+                  ])
+                    ActionChip(
+                      label: Text(preset),
+                      onPressed: () => setDialogState(() {
+                        controller.text = preset;
+                        error = null;
+                      }),
+                    ),
+                ],
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () {
+                try {
+                  Navigator.of(dialogContext)
+                      .pop(core.HotkeySpec.parse(controller.text));
+                } on FormatException catch (e) {
+                  setDialogState(() => error = '${e.message}');
+                }
+              },
+              child: const Text('保存'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (spec == null || !mounted) return;
+    if (settings.hotkeyEnabled && (_tray?.ready ?? false)) {
+      final ok = await _tray!.updateHotkey(spec, enabled: true);
+      if (!mounted) return;
+      if (!ok) {
+        _showMessage('热键 $spec 注册失败，可能被其他程序占用，已保留旧热键 '
+            '${settings.hotkeySpec}');
+        return;
+      }
+    }
+    setState(() => settings.hotkeySpec = spec.toString());
+    await _saveSettings('全局热键已改为 $spec');
   }
 
   Future<String?> _editTextSetting(String title, String initial) {

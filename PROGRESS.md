@@ -1,5 +1,12 @@
 # cnm13 第一期进度
 
+## 2026-12-29 v0.6.0 Windows 托盘与全局热键（完善路线图第 1 项）
+- 路线图 dist/ROADMAP.md：1托盘热键 2 Xray双核心 3正式签名+安装包 4 TUN 5真机测速优化(等反馈) 6 iOS/鸿蒙(卡账号) 7账号同步(设计 dist/ACCOUNT-SYNC-DESIGN.md，零知识加密，待拍板)。
+- 托盘/热键 Win32 原生实现（lib/ui/tray_hotkey.dart，dart:ffi+独立 isolate 消息循环，零新依赖）：右键菜单显示/隐藏/连接断开/模式切换/退出、双击恢复、关窗最小化到托盘(设置可关，托盘失败自动走退出)、全局热键默认 Ctrl+Shift+P(设置可改可关，冲突报错保留旧热键)、Explorer 重启恢复图标。核心层纯逻辑 packages/cnm13_core/lib/src/desktop.dart。
+- README 新增界面预览（docs/screenshots/ 效果图，非真机截图）。
+- 验证：核心单测 111/111（新增托盘/热键 11 项）、UI 冒烟 4/4、Flutter analyze 无错误（仅原有 material 弃用提示）、CI 脚手架模拟组装通过（窗口类名/标题与托盘查找逻辑核对一致）。
+- 未测：Windows 真机托盘/热键/关窗行为、安卓真机（本版安卓无改动）。
+
 ## 2026-12-29 v0.3.0 后续期推进（不等真机订阅）
 - APK 瘦身：CI 改 --split-per-abi 分架构（arm64-v8a/armeabi-v7a/x86_64 三包分别上传，校验每包只含本 ABI .so），libbox AAR 裁掉无用 x86 32 位。arm64 包预计约通用包 1/3 量级（估算，真实体积等 CI 产物实测）。
 - 高级功能：策略组（urltest 自动测延迟选优/selector 手动切换）、链式代理两跳（detour，WireGuard 链式明确校验报错）、自定义分流规则（域名后缀/关键字/IP CIDR→直连/代理/拦截）、节点/订阅/主题/模式/TUN/策略/链式/规则本地 JSON 持久化（Android filesDir 通道已补 Kotlin 实现）。占位页全部换真实页。
