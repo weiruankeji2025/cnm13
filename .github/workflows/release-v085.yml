@@ -1,0 +1,40 @@
+name: release-v085
+on:
+  push:
+    paths: ['.github/workflows/release-v085.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download artifacts from verified green build #85 (run 52573490391)
+        uses: actions/download-artifact@v4
+        with:
+          run-id: 52573490391
+          github-token: ${{ github.token }}
+          path: dl
+          merge-multiple: true
+      - name: Publish v0.8.5 Latest release with four packages
+        run: |
+          set -e
+          find dl -type f -exec ls -lh {} \;
+          mkdir -p out
+          for f in cnm13-windows-x64.zip cnm13-android-arm64-v8a.apk cnm13-android-armeabi-v7a.apk cnm13-android-x86_64.apk; do
+            p=$(find dl -name "$f" -print -quit)
+            test -n "$p"
+            cp "$p" "out/$f"
+          done
+          ls -lh out
+          if gh release view v0.8.5 >/dev/null 2>&1; then
+            gh release upload v0.8.5 out/* --clobber
+            gh release edit v0.8.5 --title 'cnm13 v0.8.5 — 全面审计修复（含个人中心）' --notes-file dist/v0.8.5/RELEASE-NOTES.md --latest
+          else
+            gh release create v0.8.5 out/* --title 'cnm13 v0.8.5 — 全面审计修复（含个人中心）' --notes-file dist/v0.8.5/RELEASE-NOTES.md --latest
+          fi
+          gh release view v0.8.5 --json tagName,name,url,assets
