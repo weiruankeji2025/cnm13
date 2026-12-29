@@ -6,7 +6,7 @@
 双核心：开源 [sing-box](https://github.com/SagerNet/sing-box)（GPL-3.0，默认）+
 [Xray-core](https://github.com/XTLS/Xray-core)（MPL-2.0，Windows 第二核心，设置里切换），均保留署名。界面与代码为自有实现，不照搬任何现有客户端。
 
-> 状态：v0.8.0（Xray 双核心：Windows 内置 Xray-core v26.12.22，设置切换核心，XHTTP/mKCP/REALITY 可用；v0.7.0 账号同步与此前全部功能保留）。核心单测 140/140。Windows 内置 sing-box+Xray 双子进程、Android libbox+VpnService（只有 sing-box）；后续完善路线图见 dist/ROADMAP.md。
+> 状态：v0.8.1（托盘修复：单击托盘图标恢复窗口、单实例唤醒、诊断日志；v0.8.0 Xray 双核心与此前全部功能保留）。核心单测 142/142。Windows 内置 sing-box+Xray 双子进程、Android libbox+VpnService（只有 sing-box）；后续完善路线图见 dist/ROADMAP.md。
 > 鸿蒙「卓易通」兼容说明：卓易通是鸿蒙上的安卓兼容容器，可尝试装 cnm13 安卓 arm64 包；据用户反馈，容器内 VPN 大概率只覆盖容器里的安卓应用，鸿蒙原生应用不走隧道。cnm13 安卓版真机与卓易通均未实测，不要当已验证可用；鸿蒙原生应用需等鸿蒙原生版（待华为开发者账号与 VPN 权限审核）。
 > 真实订阅节点连通与真机 VPN 待用户复测，不要当稳定版日常用。
 
@@ -54,6 +54,15 @@
 - 设备专属设置（端口/系统代理/自启/托盘/热键）不同步；
   流量统计与选中节点不同步。注销账号即删除云端密文。
 - [ ] cnm13:// 一键导入；后续路线（正式签名安装包/TUN 等）见 dist/ROADMAP.md
+
+## 实验版（iOS 未签名 IPA / 鸿蒙 HAP）
+
+iOS 未签名 IPA 与鸿蒙 HAP 为实验版，单独放在 `experimental`
+prerelease，不覆盖正式 Latest。iOS 需 AltStore/Sideloadly
+自签名安装（7 天过期），免费账号无 Network Extension 权限、
+**连不上节点只能看界面**；鸿蒙 HAP 需本地 DevEco 自签名打包
+（GitHub CI 无鸿蒙工具链，不出包），核心未接入前同样连不上。
+步骤与风险见 [dist/experimental/README-EXPERIMENTAL.md](dist/experimental/README-EXPERIMENTAL.md)。
 
 ## 结构
 

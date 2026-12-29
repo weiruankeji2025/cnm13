@@ -27,9 +27,6 @@ import 'package:flutter/services.dart' show rootBundle;
 // Win32 常量（只列用到的）。
 const int _wmNull = 0x0000;
 const int _wmHotkey = 0x0312;
-const int _wmLButtonDblClk = 0x0203;
-const int _wmRButtonUp = 0x0205;
-const int _wmContextMenu = 0x007B;
 const int _wmApp = 0x8000;
 const int _trayCallbackMsg = _wmApp + 1;
 const int _commandMsg = _wmApp + 2;
@@ -37,6 +34,8 @@ const int _commandMsg = _wmApp + 2;
 const int _nimAdd = 0x00000000;
 const int _nimModify = 0x00000001;
 const int _nimDelete = 0x00000002;
+const int _nimSetVersion = 0x00000004;
+const int _notifyIconVersion4 = 4;
 const int _nifMessage = 0x00000001;
 const int _nifIcon = 0x00000002;
 const int _nifTip = 0x00000004;
@@ -52,8 +51,13 @@ const int _tpmReturnCmd = 0x0100;
 
 const int _wsPopup = 0x80000000;
 const int _swHide = 0;
+const int _swShowNormal = 1;
 const int _swShow = 5;
 const int _swRestore = 9;
+const int _swpNoSize = 0x0001;
+const int _swpNoMove = 0x0002;
+const int _swpShowWindow = 0x0040;
+const int _errorAlreadyExists = 183;
 const int _imageIcon = 1;
 const int _lrLoadFromFile = 0x00000010;
 const int _modNoRepeat = 0x4000;
@@ -68,6 +72,105 @@ const int _cmdShowWindow = 3;
 const int _cmdHideWindow = 4;
 const int _cmdShutdown = 5;
 const int _cmdToggleWindow = 6;
+
+/// 托盘诊断日志（v0.8.1）：落盘到系统临时目录 cnm13-tray.log。
+/// 真机再出「进托盘点不开」时，用户把这个文件发回即可定位是
+/// 回调没到、主窗口没找到还是 ShowWindow 没生效。只记事件与
+/// 窗口句柄，不记节点/账号等任何用户数据；超 256KB 自动清空重记。
+void trayDiagnosticLog(String message) {
+  if (!Platform.isWindows) return;
+  try {
+    final file = File(
+        '${Directory.systemTemp.path}${Platform.pathSeparator}cnm13-tray.log');
+    if (file.existsSync() && file.lengthSync() > 256 * 1024) {
+      file.writeAsStringSync('');
+    }
+    file.writeAsStringSync(
+      '${DateTime.now().toIso8601String()} $message\n',
+      mode: FileMode.append,
+      flush: true,
+    );
+  } catch (_) {
+    // 日志失败绝不影响托盘本身。
+  }
+}
+
+/// Windows 单实例（v0.8.1 兜底）：窗口藏进托盘后若托盘图标
+/// 点不开，用户再次双击 exe 应把已有窗口叫回来，而不是再开
+/// 一个实例。命名互斥体判断已有实例，找到其主窗口恢复前台
+/// 后本进程退出。互斥体句柄保持到进程结束（静态持有不关闭）。
+abstract final class WindowsSingleInstance {
+  static Pointer<Void> _mutex = nullptr;
+
+  /// 返回 true 表示本进程是首个实例，继续正常启动；
+  /// false 表示已有实例且已尝试唤醒其窗口，调用方应退出。
+  /// 非 Windows 或互斥体创建失败时返回 true（不拦正常启动）。
+  static bool acquireOrWakeExisting() {
+    if (!Platform.isWindows) return true;
+    try {
+      final kernel32 = DynamicLibrary.open('kernel32.dll');
+      final user32 = DynamicLibrary.open('user32.dll');
+      final createMutex = kernel32.lookupFunction<
+          Pointer<Void> Function(Pointer<Void>, Int32, Pointer<Uint16>),
+          Pointer<Void> Function(
+              Pointer<Void>, int, Pointer<Uint16>)>('CreateMutexW');
+      final getLastError = kernel32
+          .lookupFunction<Uint32 Function(), int Function()>('GetLastError');
+      final name = _utf16(r'Local\cnm13-single-instance');
+      _mutex = createMutex(nullptr, 0, name.ptr.cast<Uint16>());
+      final error = getLastError();
+      name.free();
+      if (_mutex == nullptr) {
+        trayDiagnosticLog('single-instance: CreateMutex 失败 err=$error，放行');
+        return true;
+      }
+      if (error != _errorAlreadyExists) {
+        trayDiagnosticLog('single-instance: 首个实例');
+        return true;
+      }
+      trayDiagnosticLog('single-instance: 已有实例，尝试唤醒其主窗口');
+      final findWindow = user32.lookupFunction<
+          Pointer<Void> Function(Pointer<Uint16>, Pointer<Uint16>),
+          Pointer<Void> Function(
+              Pointer<Uint16>, Pointer<Uint16>)>('FindWindowW');
+      final showWindow = user32.lookupFunction<
+          Int32 Function(Pointer<Void>, Int32),
+          int Function(Pointer<Void>, int)>('ShowWindow');
+      final isIconic = user32.lookupFunction<Int32 Function(Pointer<Void>),
+          int Function(Pointer<Void>)>('IsIconic');
+      final setForegroundWindow = user32.lookupFunction<
+          Int32 Function(Pointer<Void>),
+          int Function(Pointer<Void>)>('SetForegroundWindow');
+      Pointer<Void> find(String? cls, String? title) {
+        final c = cls == null ? null : _utf16(cls);
+        final t = title == null ? null : _utf16(title);
+        final hwnd = findWindow(
+          c?.ptr.cast<Uint16>() ?? nullptr,
+          t?.ptr.cast<Uint16>() ?? nullptr,
+        );
+        c?.free();
+        t?.free();
+        return hwnd;
+      }
+
+      var hwnd = find('FLUTTER_RUNNER_WIN32_WINDOW', 'cnm13');
+      if (hwnd == nullptr) hwnd = find('FLUTTER_RUNNER_WIN32_WINDOW', null);
+      if (hwnd == nullptr) hwnd = find(null, 'cnm13');
+      if (hwnd != nullptr) {
+        showWindow(hwnd, isIconic(hwnd) != 0 ? _swRestore : _swShow);
+        setForegroundWindow(hwnd);
+        trayDiagnosticLog(
+            'single-instance: 已唤醒 hwnd=0x${hwnd.address.toRadixString(16)}');
+      } else {
+        trayDiagnosticLog('single-instance: 未找到已有主窗口');
+      }
+      return false;
+    } catch (e) {
+      trayDiagnosticLog('single-instance: 异常 $e，放行');
+      return true;
+    }
+  }
+}
 
 /// 托盘/热键服务（主 isolate 侧）。所有方法失败都不抛异常到 UI，
 /// 以返回值/回调告知，托盘不可用时应用照常运行、关窗走正常退出。
@@ -133,6 +236,8 @@ class WindowsTrayHotkey {
         switch (msg['type']) {
           case 'ready':
             _trayHwnd = (msg['hwnd'] as num).toInt();
+            trayDiagnosticLog('main: tray ready hwnd=$_trayHwnd '
+                'hotkeyOk=${msg['hotkeyOk']}');
             hotkeyOk = msg['hotkeyOk'] as bool? ?? false;
             _ready = true;
             if (!readyCompleter.isCompleted) readyCompleter.complete(true);
@@ -222,17 +327,29 @@ class WindowsTrayHotkey {
     });
   }
 
-  void showWindow() => _sendCommand(_cmdShowWindow, 0);
+  void showWindow() {
+    trayDiagnosticLog('main: showWindow ready=$_ready trayHwnd=$_trayHwnd');
+    _sendCommand(_cmdShowWindow, 0);
+  }
 
   /// 隐藏主窗口到托盘；[balloon] 时弹一次气泡说明去哪了。
-  void hideWindow({bool balloon = false}) =>
-      _sendCommand(_cmdHideWindow, balloon ? 1 : 0);
+  void hideWindow({bool balloon = false}) {
+    trayDiagnosticLog(
+        'main: hideWindow balloon=$balloon ready=$_ready trayHwnd=$_trayHwnd');
+    _sendCommand(_cmdHideWindow, balloon ? 1 : 0);
+  }
 
   void toggleWindow() => _sendCommand(_cmdToggleWindow, 0);
 
   /// 移除托盘图标并结束 isolate（退出前调用，避免托盘残留幽灵图标）。
   void shutdown() {
-    _sendCommand(_cmdShutdown, 0);
+    trayDiagnosticLog('main: shutdown ready=$_ready trayHwnd=$_trayHwnd');
+    // 即使 ready 超时未置位，只要拿到托盘窗口句柄就发删除命令，
+    // 避免进程退出后留幽灵图标。
+    if (_trayHwnd != 0) {
+      _postMessage(
+          Pointer<Void>.fromAddress(_trayHwnd), _commandMsg, _cmdShutdown, 0);
+    }
     _ready = false;
     _port?.close();
     // 给 isolate 一点时间 NIM_DELETE；进程退出时图标也会被系统清理。
@@ -360,6 +477,29 @@ class _Win32 {
         Pointer<Void> Function(Pointer<Uint16>, Pointer<Uint16>),
         Pointer<Void> Function(
             Pointer<Uint16>, Pointer<Uint16>)>('FindWindowW');
+    isWindow = user32.lookupFunction<Int32 Function(Pointer<Void>),
+        int Function(Pointer<Void>)>('IsWindow');
+    enumWindows = user32.lookupFunction<
+        Int32 Function(
+            Pointer<NativeFunction<Int32 Function(Pointer<Void>, IntPtr)>>,
+            IntPtr),
+        int Function(
+            Pointer<NativeFunction<Int32 Function(Pointer<Void>, IntPtr)>>,
+            int)>('EnumWindows');
+    getClassName = user32.lookupFunction<
+        Int32 Function(Pointer<Void>, Pointer<Uint16>, Int32),
+        int Function(Pointer<Void>, Pointer<Uint16>, int)>('GetClassNameW');
+    getWindowText = user32.lookupFunction<
+        Int32 Function(Pointer<Void>, Pointer<Uint16>, Int32),
+        int Function(Pointer<Void>, Pointer<Uint16>, int)>('GetWindowTextW');
+    getWindowRect = user32.lookupFunction<
+        Int32 Function(Pointer<Void>, Pointer<Uint8>),
+        int Function(Pointer<Void>, Pointer<Uint8>)>('GetWindowRect');
+    setWindowPos = user32.lookupFunction<
+        Int32 Function(
+            Pointer<Void>, Pointer<Void>, Int32, Int32, Int32, Int32, Uint32),
+        int Function(Pointer<Void>, Pointer<Void>, int, int, int, int,
+            int)>('SetWindowPos');
     getWindowThreadProcessId = user32.lookupFunction<
         Uint32 Function(Pointer<Void>, Pointer<Uint32>),
         int Function(
@@ -458,6 +598,15 @@ class _Win32 {
   late final int Function(Pointer<Void>) bringWindowToTop;
   late final Pointer<Void> Function(Pointer<Uint16>, Pointer<Uint16>)
       findWindow;
+  late final int Function(Pointer<Void>) isWindow;
+  late final int Function(
+          Pointer<NativeFunction<Int32 Function(Pointer<Void>, IntPtr)>>, int)
+      enumWindows;
+  late final int Function(Pointer<Void>, Pointer<Uint16>, int) getClassName;
+  late final int Function(Pointer<Void>, Pointer<Uint16>, int) getWindowText;
+  late final int Function(Pointer<Void>, Pointer<Uint8>) getWindowRect;
+  late final int Function(Pointer<Void>, Pointer<Void>, int, int, int, int, int)
+      setWindowPos;
   late final int Function(Pointer<Void>, Pointer<Uint32>)
       getWindowThreadProcessId;
   late final int Function(Pointer<Void>, int, int, int) registerHotKey;
@@ -559,6 +708,13 @@ class _TrayLoop {
       if (!_notifyIcon(_nimAdd)) {
         throw StateError('Shell_NotifyIcon 添加失败，错误码 ${win.getLastError()}');
       }
+      // NOTIFYICON_VERSION_4：回调事件在 lParam 低 16 位，
+      // 单击/键盘选择有 NIN_SELECT/NIN_KEYSELECT，Win11 溢出区
+      // 单击即可恢复（旧版只认双击，溢出区里双击传不到应用）。
+      _notifyIcon(_nimSetVersion);
+      trayDiagnosticLog(
+          'tray: init ok hwnd=0x${_hwnd.address.toRadixString(16)} '
+          'mainHwnd=0x${_findMainWindow().address.toRadixString(16)}');
       _taskbarCreatedMsg =
           win.registerWindowMessage(taskbarCreated.ptr.cast<Uint16>());
 
@@ -589,8 +745,10 @@ class _TrayLoop {
         } else if (message == _commandMsg) {
           running = _onCommand(wParam, lParam);
         } else if (message == _taskbarCreatedMsg && _taskbarCreatedMsg != 0) {
-          // Explorer 重启后托盘图标会丢，重新添加。
+          // Explorer 重启后托盘图标会丢，重新添加并重设版本。
+          trayDiagnosticLog('tray: TaskbarCreated，重新添加图标');
           _notifyIcon(_nimAdd);
+          _notifyIcon(_nimSetVersion);
         } else {
           win.translateMessage(msg.ptr);
           win.dispatchMessage(msg.ptr);
@@ -656,8 +814,11 @@ class _TrayLoop {
     data.u32(24, _trayCallbackMsg); // uCallbackMessage
     data.ptrAt(32, _icon); // hIcon
     data.str16(40, _tooltip, 128); // szTip
+    if (action == _nimSetVersion) {
+      data.u32(816, _notifyIconVersion4); // uVersion（与 uTimeout 同偏移）
+    }
     if (balloon) {
-      data.str16(304, 'cnm13 已最小化到托盘，双击图标恢复窗口', 256); // szInfo
+      data.str16(304, 'cnm13 已最小化到托盘，单击图标恢复窗口', 256); // szInfo
       data.u32(816, 3000); // uTimeout
       data.str16(820, 'cnm13', 64); // szInfoTitle
       data.u32(948, _niifInfo); // dwInfoFlags
@@ -675,26 +836,117 @@ class _TrayLoop {
     return ok != 0 ? 0 : win.getLastError();
   }
 
-  /// 找主窗口：Flutter runner 窗口类名 + 本进程校验，
-  /// 找不到再按标题找。都找不到返回 nullptr（不乱动别的程序窗口）。
-  Pointer<Void> _findMainWindow() {
-    final pid = win.getCurrentProcessId();
-    Pointer<Void> check(Pointer<Void> hwnd) {
-      if (hwnd == nullptr) return nullptr;
-      final pidMem = _Mem(4);
-      win.getWindowThreadProcessId(hwnd, pidMem.ptr.cast<Uint32>());
-      final owner = pidMem.readU32(0);
-      pidMem.free();
-      return owner == pid ? hwnd : nullptr;
+  /// 缓存的主窗口句柄：启动/隐藏时找到后记住，恢复时先验
+  /// IsWindow+进程归属再用，避免隐藏后每次现找失败就点不开。
+  Pointer<Void> _mainHwnd = nullptr;
+
+  int _ownerPid(Pointer<Void> hwnd) {
+    final pidMem = _Mem(4);
+    win.getWindowThreadProcessId(hwnd, pidMem.ptr.cast<Uint32>());
+    final owner = pidMem.readU32(0);
+    pidMem.free();
+    return owner;
+  }
+
+  bool _isOwnMainCandidate(Pointer<Void> hwnd) =>
+      hwnd != nullptr &&
+      hwnd != _hwnd &&
+      win.isWindow(hwnd) != 0 &&
+      _ownerPid(hwnd) == win.getCurrentProcessId();
+
+  String _windowClassName(Pointer<Void> hwnd) {
+    final buf = _Mem(512);
+    final len = win.getClassName(hwnd, buf.ptr.cast<Uint16>(), 256);
+    final text = len <= 0
+        ? ''
+        : String.fromCharCodes(
+            [for (var i = 0; i < len; i++) (buf.ptr.cast<Uint16>() + i).value]);
+    buf.free();
+    return text;
+  }
+
+  String _windowTitle(Pointer<Void> hwnd) {
+    final buf = _Mem(512);
+    final len = win.getWindowText(hwnd, buf.ptr.cast<Uint16>(), 256);
+    final text = len <= 0
+        ? ''
+        : String.fromCharCodes(
+            [for (var i = 0; i < len; i++) (buf.ptr.cast<Uint16>() + i).value]);
+    buf.free();
+    return text;
+  }
+
+  int _windowArea(Pointer<Void> hwnd) {
+    final rect = _Mem(16);
+    final ok = win.getWindowRect(hwnd, rect.ptr);
+    final area = ok == 0
+        ? 0
+        : (rect.readI32(8) - rect.readI32(0)).abs() *
+            (rect.readI32(12) - rect.readI32(4)).abs();
+    rect.free();
+    return area;
+  }
+
+  /// 枚举本进程全部顶层窗口兜底查找（FindWindow 按类名/标题
+  /// 都落空时）：优先 Flutter runner 类名，其次标题 cnm13，
+  /// 最后取面积最大的本进程窗口。绝不返回其他进程的窗口。
+  Pointer<Void> _enumFindMainWindow() {
+    Pointer<Void> byClass = nullptr;
+    Pointer<Void> byTitle = nullptr;
+    Pointer<Void> largest = nullptr;
+    var largestArea = -1;
+    final callback =
+        NativeCallable<Int32 Function(Pointer<Void>, IntPtr)>.isolateLocal(
+      (Pointer<Void> hwnd, int lParam) {
+        if (_isOwnMainCandidate(hwnd)) {
+          final cls = _windowClassName(hwnd);
+          if (cls == 'FLUTTER_RUNNER_WIN32_WINDOW' && byClass == nullptr) {
+            byClass = hwnd;
+          } else if (_windowTitle(hwnd) == 'cnm13' && byTitle == nullptr) {
+            byTitle = hwnd;
+          }
+          final area = _windowArea(hwnd);
+          if (area > largestArea) {
+            largestArea = area;
+            largest = hwnd;
+          }
+        }
+        return 1;
+      },
+      exceptionalReturn: 0,
+    );
+    try {
+      win.enumWindows(callback.nativeFunction, 0);
+    } finally {
+      callback.close();
     }
+    final found =
+        byClass != nullptr ? byClass : (byTitle != nullptr ? byTitle : largest);
+    trayDiagnosticLog(
+        'tray: enumFind byClass=0x${byClass.address.toRadixString(16)} '
+        'byTitle=0x${byTitle.address.toRadixString(16)} '
+        'largest=0x${largest.address.toRadixString(16)}');
+    return found;
+  }
+
+  /// 找主窗口：缓存句柄（验活）→ FindWindow 类名/标题（验进程）
+  /// → EnumWindows 本进程枚举兜底。找到后更新缓存。
+  Pointer<Void> _findMainWindow() {
+    if (_isOwnMainCandidate(_mainHwnd)) return _mainHwnd;
+    _mainHwnd = nullptr;
+    Pointer<Void> check(Pointer<Void> hwnd) =>
+        _isOwnMainCandidate(hwnd) ? hwnd : nullptr;
 
     final className = _utf16('FLUTTER_RUNNER_WIN32_WINDOW');
     var hwnd = check(win.findWindow(className.ptr.cast<Uint16>(), nullptr));
     className.free();
-    if (hwnd != nullptr) return hwnd;
-    final title = _utf16('cnm13');
-    hwnd = check(win.findWindow(nullptr, title.ptr.cast<Uint16>()));
-    title.free();
+    if (hwnd == nullptr) {
+      final title = _utf16('cnm13');
+      hwnd = check(win.findWindow(nullptr, title.ptr.cast<Uint16>()));
+      title.free();
+    }
+    if (hwnd == nullptr) hwnd = _enumFindMainWindow();
+    if (hwnd != nullptr) _mainHwnd = hwnd;
     return hwnd;
   }
 
@@ -703,18 +955,44 @@ class _TrayLoop {
     return main != nullptr && win.isWindowVisible(main) != 0;
   }
 
-  void _showMainWindow() {
+  /// 恢复主窗口：ShowWindow + 置顶切换 + 前台化，验可见性，
+  /// 没显示出来换 SW_SHOWNORMAL 重试一次，全程落诊断日志。
+  bool _showMainWindow() {
     final main = _findMainWindow();
-    if (main == nullptr) return;
-    win.showWindow(main, win.isIconic(main) != 0 ? _swRestore : _swShow);
+    if (main == nullptr) {
+      trayDiagnosticLog('tray: show 失败，主窗口未找到');
+      return false;
+    }
+    final wasVisible = win.isWindowVisible(main) != 0;
+    final iconic = win.isIconic(main) != 0;
+    win.showWindow(main, iconic ? _swRestore : _swShow);
+    // 置顶再取消置顶：绕开前台锁定，确保窗口真的到最前面。
+    win.setWindowPos(main, Pointer<Void>.fromAddress(-1), 0, 0, 0, 0,
+        _swpNoMove | _swpNoSize | _swpShowWindow);
+    win.setWindowPos(main, Pointer<Void>.fromAddress(-2), 0, 0, 0, 0,
+        _swpNoMove | _swpNoSize | _swpShowWindow);
     win.bringWindowToTop(main);
     win.setForegroundWindow(main);
+    var visible = win.isWindowVisible(main) != 0;
+    if (!visible) {
+      win.showWindow(main, _swShowNormal);
+      win.setForegroundWindow(main);
+      visible = win.isWindowVisible(main) != 0;
+    }
+    trayDiagnosticLog('tray: show hwnd=0x${main.address.toRadixString(16)} '
+        'wasVisible=$wasVisible iconic=$iconic visibleAfter=$visible');
+    return visible;
   }
 
   void _hideMainWindow({bool balloon = false}) {
     final main = _findMainWindow();
-    if (main == nullptr) return;
+    if (main == nullptr) {
+      trayDiagnosticLog('tray: hide 失败，主窗口未找到');
+      return;
+    }
     win.showWindow(main, _swHide);
+    trayDiagnosticLog('tray: hide hwnd=0x${main.address.toRadixString(16)} '
+        'visibleAfter=${win.isWindowVisible(main) != 0} balloon=$balloon');
     if (balloon) _notifyIcon(_nimModify, balloon: true);
   }
 
@@ -727,10 +1005,16 @@ class _TrayLoop {
   }
 
   void _onTrayEvent(int event) {
-    if (event == _wmLButtonDblClk) {
-      _toggleMainWindow();
-    } else if (event == _wmRButtonUp || event == _wmContextMenu) {
-      _showMenu();
+    final action = core.trayClickActionForEvent(event);
+    trayDiagnosticLog(
+        'tray: event=0x${event.toRadixString(16)} action=${action.name}');
+    switch (action) {
+      case core.TrayClickAction.showWindow:
+        _showMainWindow();
+      case core.TrayClickAction.showMenu:
+        _showMenu();
+      case core.TrayClickAction.ignore:
+        break;
     }
   }
 
@@ -785,6 +1069,7 @@ class _TrayLoop {
     for (final mem in labelMems) {
       mem.free();
     }
+    trayDiagnosticLog('tray: menu cmd=$cmd');
     if (cmd == 0) return;
     final resolved = core.trayActionForId(cmd, modeCount: modeLabels.length);
     if (resolved == null) return;
@@ -859,6 +1144,7 @@ class _TrayLoop {
   }
 
   void _cleanup() {
+    trayDiagnosticLog('tray: cleanup');
     if (_hwnd != nullptr) {
       _notifyIcon(_nimDelete);
       if (_hotkeyRegistered) {

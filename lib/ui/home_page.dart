@@ -125,8 +125,8 @@ class _HomePageState extends State<HomePage> {
   /// 未就绪，此时关窗走正常退出，绝不藏窗口。
   /// 账号同步（v0.7.0）：登录后节点/订阅/设置零知识加密同步。
   late final AccountSyncController _accountSync = AccountSyncController(
-    accountFilePath: widget.storage.path.replaceAll(
-        RegExp(r'[^/\\]+$'), 'cnm13-account.json'),
+    accountFilePath: widget.storage.path
+        .replaceAll(RegExp(r'[^/\\]+$'), 'cnm13-account.json'),
     state: _state,
     onMerged: _refreshFromState,
     showMessage: _showMessage,
@@ -303,6 +303,8 @@ class _HomePageState extends State<HomePage> {
   /// 关窗请求：托盘就绪且设置开启 → 藏到托盘继续运行；
   /// 否则断开代理、落盘、移除托盘图标后正常退出。
   Future<AppExitResponse> _onExitRequested() async {
+    trayDiagnosticLog('main: exitRequested closeToTray='
+        '${_state.settings.closeToTray} trayReady=${_tray?.ready ?? false}');
     if (core.shouldMinimizeToTray(
       closeToTraySetting: _state.settings.closeToTray,
       trayReady: _tray?.ready ?? false,
@@ -360,7 +362,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _checkUpdate({bool silent = false}) async {
-    final result = await _bridge.checkUpdate('0.8.0');
+    final result = await _bridge.checkUpdate('0.8.1');
     if (!mounted) return;
     if (result == null) {
       if (!silent) _showMessage('已是最新版（或检查更新失败，网络不通时稍后再试）');
@@ -912,7 +914,7 @@ class _HomePageState extends State<HomePage> {
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 8, 8, 16),
               child: Text(
-                'sing-box v1.14.12\nXray v26.12.22\ncnm13 v0.8.0',
+                'sing-box v1.14.12\nXray v26.12.22\ncnm13 v0.8.1',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant),
               ),
@@ -3271,7 +3273,7 @@ class _HomePageState extends State<HomePage> {
                 const Text('托盘与热键（Windows）',
                     style:
                         TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                switchTile('关闭窗口最小化到托盘', '关窗后在托盘继续运行，双击托盘图标恢复；关掉则关窗退出',
+                switchTile('关闭窗口最小化到托盘', '关窗后在托盘继续运行，单击托盘图标恢复；关掉则关窗退出',
                     settings.closeToTray, (v) async {
                   setState(() => settings.closeToTray = v);
                   await _saveSettings(v ? '关窗最小化到托盘已开' : '关窗将直接退出');
@@ -3329,7 +3331,7 @@ class _HomePageState extends State<HomePage> {
               }),
               ListTile(
                 title: const Text('立即检查更新'),
-                subtitle: const Text('当前 v0.8.0'),
+                subtitle: const Text('当前 v0.8.1'),
                 trailing: const Icon(Icons.system_update_outlined),
                 onTap: () => _checkUpdate(),
               ),
@@ -3435,7 +3437,7 @@ class _HomePageState extends State<HomePage> {
               ),
               const SizedBox(height: 8),
               Text(
-                'cnm13 v0.8.0 · 威软科技多核心代理客户端\n'
+                'cnm13 v0.8.1 · 威软科技多核心代理客户端\n'
                 '核心 sing-box（GPL-3.0）+ Xray-core（MPL-2.0，Windows）\n'
                 '不内置节点、不卖节点，请自备订阅或节点链接。',
                 style: TextStyle(

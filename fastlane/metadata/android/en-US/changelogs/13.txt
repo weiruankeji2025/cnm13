@@ -1,0 +1,1 @@
+v0.8.1 tray fix (Windows): single-click tray icon restores window, relaunching exe wakes existing window, tray diagnostic log. All previous features kept; Android unchanged.

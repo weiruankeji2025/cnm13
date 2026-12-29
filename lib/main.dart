@@ -1,13 +1,20 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:cnm13_core/cnm13_core.dart' as core;
 import 'package:flutter/material.dart';
 
 import 'ui/home_page.dart';
 import 'ui/persistence.dart';
+import 'ui/tray_hotkey.dart';
 import 'ui/theme.dart';
 
 Future<void> main() async {
+  // Windows 单实例（v0.8.1）：窗口藏进托盘后再次双击 exe，
+  // 唤醒已有窗口而不是再开一个实例（托盘点不开时的兜底）。
+  if (!WindowsSingleInstance.acquireOrWakeExisting()) {
+    exit(0);
+  }
   WidgetsFlutterBinding.ensureInitialized();
   // 启动恢复持久化状态（节点/订阅/主题/模式/TUN/策略/链式/规则）；
   // 读不到或文件损坏（核心层会改名备份）时用默认状态，不假装恢复成功。

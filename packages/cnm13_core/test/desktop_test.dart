@@ -143,4 +143,30 @@ void main() {
       expect(s.validate(), isNull);
     });
   });
+
+  group('托盘点击事件映射（v0.8.1 单击恢复）', () {
+    test('单击/双击/中键/键盘选择都恢复窗口', () {
+      for (final e in [
+        TrayEventCodes.lButtonUp,
+        TrayEventCodes.lButtonDblClk,
+        TrayEventCodes.mButtonUp,
+        TrayEventCodes.ninSelect,
+        TrayEventCodes.ninKeySelect,
+        TrayEventCodes.ninBalloonUserClick,
+      ]) {
+        expect(trayClickActionForEvent(e), TrayClickAction.showWindow,
+            reason: 'event 0x${e.toRadixString(16)}');
+      }
+    });
+
+    test('右键/上下文菜单弹菜单，其余忽略', () {
+      expect(trayClickActionForEvent(TrayEventCodes.rButtonUp),
+          TrayClickAction.showMenu);
+      expect(trayClickActionForEvent(TrayEventCodes.contextMenu),
+          TrayClickAction.showMenu);
+      expect(trayClickActionForEvent(0x0201), TrayClickAction.ignore);
+      expect(trayClickActionForEvent(0x0200), TrayClickAction.ignore);
+      expect(trayClickActionForEvent(0), TrayClickAction.ignore);
+    });
+  });
 }

@@ -350,7 +350,7 @@ class SyncClient {
         _uri(path),
         {
           'Content-Type': 'application/json',
-          'User-Agent': 'cnm13/0.8.0',
+          'User-Agent': 'cnm13/0.8.1',
           if (token != null) 'Authorization': 'Bearer $token',
         },
         body == null ? null : jsonEncode(body),

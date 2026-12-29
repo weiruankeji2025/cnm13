@@ -108,8 +108,8 @@ harmony/
 - [ ] VPN 权限资格未申请，扩展未被系统拉起过
 - [ ] sing-box 鸿蒙 `.so` 未构建，`VpnCore.startTunnel` 仍抛错占位
 - [ ] 订阅拉取/持久化/跟随系统主题未真机验证
-- [ ] logo 资产未放入 `resources/base/media/`（顶栏仍是占位圆），
-      `app.json5` / `module.json5` 的 `icon` 未补
+- [x] logo 已放入 entry/AppScope `resources/base/media/app_icon.png`，
+      `app.json5` / `module.json5` 的 `icon` 已补（未真机核显示）
 - [ ] `bundleName` 仍为占位 `org.weiruan.cnm13`，定稿后四端统一
 - [ ] 测延迟未实现（节点延迟显示「未测速」，不造假数据）
 - [ ] 与 Dart 核心共用配置生成测试用例逐协议对拍（现为字段级对齐）

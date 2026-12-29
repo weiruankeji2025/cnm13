@@ -58,10 +58,10 @@ VpnService；iOS 的 App 与扩展是两个进程，配置写 App Group 共享
 `providerConfiguration` 只放节点显示名，配置本体（含节点凭据）
 不进系统 VPN 配置存储、不打日志。
 
-**Dart 侧待改一处（不在本次范围）**：`lib/ui/core_bridge.dart`
-的 `connect()`/`disconnect()` 目前只在 `Platform.isAndroid` 时走
-通道，iOS 直接抛「核心尚未接入」。原生侧备好后，把 iOS 与 Android
-并到同一通道分支即可，通道名/参数/错误码都已对齐。
+**Dart 侧已对齐**：`lib/ui/core_bridge.dart` 的
+`connect()`/`disconnect()` 已把 iOS 与 Android 并到同一通道分支，
+通道名/参数/错误码一致。未签名实验 IPA 的 CI 打包见
+`../dist/experimental/`。
 
 ## 从骨架到能跑的步骤（需 macOS）
 
@@ -117,7 +117,6 @@ VpnService；iOS 的 App 与扩展是两个进程，配置写 App Group 共享
 - [ ] libbox xcframework 未构建，`CoreEngine` 仍是报错占位
 - [ ] IPv6 隧道设置未做（骨架只声明 IPv4，防泄漏待接核心时补）
 - [ ] 扩展内存上限、切网/锁屏行为未压测
-- [ ] Dart 侧 iOS 通道分支未改（见上，`lib/` 不在本次范围）
 - [ ] 上架审核（组织账号、VPN 说明、隐私标签）未启动
 
 许可证：核心 sing-box 为 GPL-3.0，iOS 分发须保留署名并按

@@ -293,3 +293,43 @@ bool shouldMinimizeToTray({
   required bool trayReady,
 }) =>
     closeToTraySetting && trayReady;
+
+/// 托盘图标鼠标/键盘事件 → 动作（纯逻辑，平台层照此执行）。
+///
+/// v0.8.1 修复真机反馈「进托盘后点不开」：旧版只认双击
+/// （WM_LBUTTONDBLCLK），但 Windows 11 托盘隐藏图标溢出区里
+/// 第一次点击就会收起溢出面板，双击事件根本传不到应用，
+/// 用户单击/双击都恢复不了窗口。改为单击即恢复窗口
+/// （WM_LBUTTONUP / NIN_SELECT / NIN_KEYSELECT），双击同样
+/// 只恢复不隐藏（事件序列 UP→DBLCLK→UP 若做 toggle 会互相
+/// 抵消），隐藏窗口走右键菜单。
+enum TrayClickAction { showWindow, showMenu, ignore }
+
+/// Win32 托盘回调事件码（NOTIFYICON_VERSION_4 时在 lParam 低 16 位）。
+abstract final class TrayEventCodes {
+  static const int lButtonUp = 0x0202; // WM_LBUTTONUP
+  static const int lButtonDblClk = 0x0203; // WM_LBUTTONDBLCLK
+  static const int rButtonUp = 0x0205; // WM_RBUTTONUP
+  static const int mButtonUp = 0x0208; // WM_MBUTTONUP
+  static const int contextMenu = 0x007B; // WM_CONTEXTMENU
+  static const int ninSelect = 0x0400; // NIN_SELECT
+  static const int ninKeySelect = 0x0401; // NIN_KEYSELECT
+  static const int ninBalloonUserClick = 0x0405; // NIN_BALLOONUSERCLICK
+}
+
+TrayClickAction trayClickActionForEvent(int event) {
+  switch (event) {
+    case TrayEventCodes.lButtonUp:
+    case TrayEventCodes.lButtonDblClk:
+    case TrayEventCodes.mButtonUp:
+    case TrayEventCodes.ninSelect:
+    case TrayEventCodes.ninKeySelect:
+    case TrayEventCodes.ninBalloonUserClick:
+      return TrayClickAction.showWindow;
+    case TrayEventCodes.rButtonUp:
+    case TrayEventCodes.contextMenu:
+      return TrayClickAction.showMenu;
+    default:
+      return TrayClickAction.ignore;
+  }
+}

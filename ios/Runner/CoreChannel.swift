@@ -9,11 +9,8 @@
 // 安卓侧（android-src/.../MainActivity.kt）另有 status，iOS 同步实现，
 // 返回 {"running": Bool, "error": String?}。
 //
-// 注意（2026-12-29 现状）：Dart 的 connect() 目前只在
-// Platform.isAndroid 时走本通道，iOS 会在 !_isDesktop 分支直接抛
-// 「核心尚未接入」。本文件先把原生侧备好；启用 iOS 时需在
-// lib/ui/core_bridge.dart 把 iOS 与 Android 并到同一通道分支
-// （本次任务范围不含 lib/，未改）。
+// Dart 侧现状：connect()/disconnect() 已把 iOS 与 Android 并到
+// 同一通道分支（Platform.isAndroid || Platform.isIOS）。
 //
 // 注册方式（flutter create 生成 Runner 后，在 AppDelegate 里加）：
 //   import Flutter
