@@ -11,6 +11,14 @@
 # 本版显式写死 PRODUCT_NAME/PRODUCT_MODULE_NAME/WRAPPER_EXTENSION 等
 # 全部关键设置，产物固定 PacketTunnel.appex；脚本可重复运行，
 # 已存在的 target/依赖/嵌入项会原地修复去重，不再 early-exit 跳过。
+#
+# 构建 #3 失败修复（2026-12-29）：input file cannot be found，路径
+#   ios/ios/PacketTunnel/... 多拼一层。根因：工程在 ios/Runner.xcodeproj，
+#   main_group 的 SOURCE_ROOT 已是 ios/，旧版又在 main_group 下建 path='ios'
+#   的组、文件引用还传全路径 'ios/PacketTunnel/xxx.swift'，相对组路径叠加
+#   成 ios/ios/...。本版组直接挂 main_group（Runner/PacketTunnel/Shared，
+#   path 只写目录名），文件引用只传 basename；注入前核磁盘文件存在，
+#   保存后逐个打印 real_path 并断言存在，路径再错 CI 日志直接可见。
 require 'xcodeproj'
 
 project_path = 'ios/Runner.xcodeproj'
@@ -19,10 +27,26 @@ project = Xcodeproj::Project.open(project_path)
 runner = project.targets.find { |t| t.name == 'Runner' }
 abort '找不到 Runner target' unless runner
 
-ios_group = project.main_group['ios'] || project.main_group.new_group('ios', 'ios')
+# main_group 的 SOURCE_ROOT 就是 ios/（工程在 ios/Runner.xcodeproj），
+# 组 path 只写相对 ios/ 的目录名，绝不能再拼 'ios'，否则 ios/ios/...
+def ensure_group(project, name)
+  project.main_group[name] || project.main_group.new_group(name, name)
+end
 
-def add_file(group, path)
-  group.files.find { |f| f.path == File.basename(path) } || group.new_file(path)
+# 文件引用只传 basename，目录由所在组 path 提供
+def add_file(group, basename)
+  group.files.find { |f| f.path == basename } || group.new_file(basename)
+end
+
+# 注入前先核磁盘文件真在（相对仓库根），缺文件直接报清缺哪个
+%w[ios/Runner/CoreChannel.swift ios/Runner/TunnelManager.swift
+   ios/Runner/Runner.entitlements
+   ios/PacketTunnel/PacketTunnelProvider.swift
+   ios/PacketTunnel/CoreEngine.swift
+   ios/PacketTunnel/Info.plist
+   ios/PacketTunnel/PacketTunnel.entitlements
+   ios/Shared/TunnelConstants.swift].each do |p|
+  abort "骨架文件不存在: #{p}，先恢复 ios/ 骨架再注入" unless File.exist?(p)
 end
 
 # 往 target 加源文件，已在 Sources 阶段的跳过，避免重复 build file
@@ -33,9 +57,12 @@ def add_sources(target, refs)
 end
 
 # Runner 侧：CoreChannel/TunnelManager/Shared 常量 + entitlements
-runner_group = ios_group['Runner'] || ios_group.new_group('Runner', 'Runner')
-add_sources(runner, %w[ios/Runner/CoreChannel.swift ios/Runner/TunnelManager.swift
-                       ios/Shared/TunnelConstants.swift].map { |p| add_file(runner_group, p) })
+runner_group = ensure_group(project, 'Runner')
+shared_group = ensure_group(project, 'Shared')
+tunnel_constants = add_file(shared_group, 'TunnelConstants.swift')
+add_sources(runner, [add_file(runner_group, 'CoreChannel.swift'),
+                     add_file(runner_group, 'TunnelManager.swift'),
+                     tunnel_constants])
 runner.build_configurations.each do |c|
   c.build_settings['CODE_SIGN_ENTITLEMENTS'] = 'Runner/Runner.entitlements'
   c.build_settings['PRODUCT_BUNDLE_IDENTIFIER'] = 'org.weiruan.cnm13'
@@ -49,10 +76,10 @@ end
 deploy = runner.build_configurations.first.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] || '13.0'
 ext = project.targets.find { |t| t.name == 'PacketTunnel' }
 ext ||= project.new_target(:app_extension, 'PacketTunnel', :ios, deploy)
-ext_group = ios_group['PacketTunnel'] || ios_group.new_group('PacketTunnel', 'PacketTunnel')
-add_sources(ext, %w[ios/PacketTunnel/PacketTunnelProvider.swift
-                    ios/PacketTunnel/CoreEngine.swift
-                    ios/Shared/TunnelConstants.swift].map { |p| add_file(ext_group, p) })
+ext_group = ensure_group(project, 'PacketTunnel')
+add_sources(ext, [add_file(ext_group, 'PacketTunnelProvider.swift'),
+                  add_file(ext_group, 'CoreEngine.swift'),
+                  tunnel_constants])
 
 # 版本号跟 Runner 对齐，Info.plist 里的 $(MARKETING_VERSION) 等才有值
 runner_cfg = runner.build_configurations.first.build_settings
@@ -124,6 +151,16 @@ ext.build_configurations.each do |c|
   puts "PacketTunnel [#{c.name}] PRODUCT_NAME=#{s['PRODUCT_NAME']} " \
        "BUNDLE_ID=#{s['PRODUCT_BUNDLE_IDENTIFIER']} " \
        "INFOPLIST=#{s['INFOPLIST_FILE']} WRAPPER=#{s['WRAPPER_EXTENSION']}"
+end
+# 源文件引用逐个核 real_path 真存在（#3 的 ios/ios/... 在这步就会暴露）
+[runner, ext].each do |t|
+  t.source_build_phase.files.each do |bf|
+    ref = bf.file_ref
+    next unless ref
+    real = ref.real_path.to_s
+    puts "#{t.name} 源文件: #{ref.path} -> #{real}"
+    abort "#{t.name} 源文件引用指向不存在的路径: #{real}" unless File.exist?(real)
+  end
 end
 puts "Embed App Extensions 拷贝条目: #{embed.files.count { |f| f.file_ref == appex }}（应为 1）"
 puts 'PacketTunnel target 注入完成，产物 PacketTunnel.appex'
