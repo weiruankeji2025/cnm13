@@ -1,0 +1,39 @@
+name: unpack-v021
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack v0.2.1 source over main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          ls -la
+          test -f cnm13-source-v0.2.1.zip
+          rm -rf /tmp/src && mkdir -p /tmp/src
+          unzip -q cnm13-source-v0.2.1.zip -d /tmp/src
+          find /tmp/src -maxdepth 2 | head -n 100
+          PUBSPEC=$(find /tmp/src -maxdepth 3 -name pubspec.yaml | head -n 1)
+          test -n "$PUBSPEC"
+          ROOT=$(dirname "$PUBSPEC")
+          echo "source root: $ROOT"
+          ls -la "$ROOT"
+          grep -E '^version:' "$ROOT/pubspec.yaml" || true
+          test -d "$ROOT/lib"
+          test -d "$ROOT/android"
+          test -d "$ROOT/windows"
+          rsync -a --delete --exclude '.git/' --exclude '.github/' --exclude 'cnm13-source-v0.2.1.zip' "$ROOT"/ ./
+          rm -f cnm13-source-v0.2.1.zip .github/workflows/unpack-v021.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git commit -m "v0.2.1: remove sample fake nodes, empty-state onboarding, real node-link parsing"
+          git push origin HEAD:main
+          gh workflow run build.yml --ref main
