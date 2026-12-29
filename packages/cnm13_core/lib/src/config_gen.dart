@@ -26,9 +26,36 @@ class ConfigOptions {
   /// null 用核心默认（工作目录 cache.db）；上层若工作目录不可写
   /// （如 Windows 装在 Program Files），应传可写目录下的绝对路径。
   final String? cacheFilePath;
+
+  /// 允许局域网连接：mixed 入站监听 0.0.0.0（默认只听回环）。
+  final bool allowLan;
+
+  /// 嗅探（还原域名做分流）；关掉则域名分流只对明文域名生效。
+  final bool sniff;
+
+  /// UDP 转发；关掉时路由层拦截 UDP（mixed 入站本身无 UDP 开关，
+  /// sing-box 1.14.12 check 实测 inbounds.udp 为未知字段）。
+  final bool udpEnabled;
+
+  /// 远程/本地 DNS 服务器与策略（设置页可改）。
+  final String remoteDnsServer;
+  final String localDnsServer;
+  final String dnsStrategy;
+
+  /// TLS Fragment（sing-box tls.fragment，1.14.12 check 实测支持）：
+  /// 分片 ClientHello 抗 SNI 阻断；个别服务端不兼容，默认关。
+  final bool tlsFragment;
+
   const ConfigOptions(
       {this.mixedPort = 2080,
       this.tun = false,
+      this.allowLan = false,
+      this.sniff = true,
+      this.udpEnabled = true,
+      this.remoteDnsServer = '1.1.1.1',
+      this.localDnsServer = '223.5.5.5',
+      this.dnsStrategy = 'prefer_ipv4',
+      this.tlsFragment = false,
       // 默认 warn：info 级别每条连接都写日志，Windows 上高并发时
       // 日志 IO 本身拖慢系统；排障时上层可传 'info'/'debug'。
       this.logLevel = 'warn',
@@ -129,10 +156,12 @@ Map<String, dynamic> generateSingBoxConfig(
     // sing-box 1.13+ 入站 legacy sniff 字段已移除（1.14.12 check 实测
     // FATAL），只能用 route rule action；该 action 默认不覆盖目标地址
     // （等价旧 sniff_override_destination: false，该字段在 action 里不存在）。
-    {
-      'action': 'sniff',
-      'sniffer': ['tls', 'http', 'quic']
-    },
+    if (options.sniff)
+      {
+        'action': 'sniff',
+        'sniffer': ['tls', 'http', 'quic']
+      },
+    if (!options.udpEnabled) {'network': 'udp', 'outbound': 'block'},
     // 用户自定义规则排在内置规则之前，优先命中。
     for (final rule in customRules.where((r) => r.enabled)) rule.toRouteRule(),
     {'ip_is_private': true, 'outbound': 'direct'},
@@ -185,10 +214,10 @@ Map<String, dynamic> generateSingBoxConfig(
         {
           'type': 'https',
           'tag': 'dns-remote',
-          'server': '1.1.1.1',
+          'server': options.remoteDnsServer,
           'detour': 'proxy'
         },
-        {'type': 'udp', 'tag': 'dns-local', 'server': '223.5.5.5'},
+        {'type': 'udp', 'tag': 'dns-local', 'server': options.localDnsServer},
       ],
       // DNS 分流（绕过大陆/规则模式）：大陆域名走本地 DNS 直连解析
       // （快、且拿到国内 CDN 就近 IP），其余走远程 DoH 经代理
@@ -204,7 +233,7 @@ Map<String, dynamic> generateSingBoxConfig(
       'final': mode == ProxyMode.direct ? 'dns-local' : 'dns-remote',
       // 优先 IPv4：国内很多网络 IPv6 不通/很慢，AAAA 排前面会拖慢首连；
       // 不用 ipv4_only，避免 IPv6-only 站点直接打不开。
-      'strategy': 'prefer_ipv4',
+      'strategy': options.dnsStrategy,
       // 乐观缓存（1.14+）：缓存过期先秒回旧结果、后台刷新，
       // 消除 TTL 到期那一次的解析等待。
       'optimistic': true,
@@ -217,7 +246,7 @@ Map<String, dynamic> generateSingBoxConfig(
       {
         'type': 'mixed',
         'tag': 'mixed-in',
-        'listen': '127.0.0.1',
+        'listen': options.allowLan ? '0.0.0.0' : '127.0.0.1',
         'listen_port': options.mixedPort
       },
       if (options.tun)
@@ -310,6 +339,7 @@ Map<String, dynamic> _outbound(ProxyNode n, ConfigOptions options) {
       base['method'] = n.method;
       base['password'] = n.password;
     case Protocol.trojan:
+    case Protocol.anytls:
     case Protocol.hysteria2:
       base['password'] = n.password;
       if (n.obfs != null)
@@ -344,6 +374,8 @@ Map<String, dynamic> _outbound(ProxyNode n, ConfigOptions options) {
       // 节点没给 fp 时默认 chrome 指纹兜底。
       if (n.fingerprint != null || n.publicKey != null)
         'utls': {'enabled': true, 'fingerprint': n.fingerprint ?? 'chrome'},
+      if (options.tlsFragment) 'fragment': true,
+      if (options.tlsFragment) 'fragment_fallback_delay': '500ms',
       if (n.publicKey != null)
         'reality': {
           'enabled': true,
@@ -377,8 +409,20 @@ Map<String, dynamic> _outbound(ProxyNode n, ConfigOptions options) {
       };
     case 'quic':
       base['transport'] = {'type': 'quic'};
+    case 'httpupgrade':
+      base['transport'] = {
+        'type': 'httpupgrade',
+        if (n.host != null && n.host!.isNotEmpty) 'host': n.host,
+        if (n.path != null && n.path!.isNotEmpty) 'path': n.path,
+      };
     case 'kcp':
       throw ArgumentError('节点「${n.name}」使用 mKCP 传输，sing-box 核心不支持，无法连接。');
+    case 'xhttp':
+    case 'splithttp':
+      // sing-box 1.14.12 check 实测 unknown transport type: xhttp，
+      // 这是 Xray 专有传输，明确报错不装能连。
+      throw ArgumentError(
+          '节点「${n.name}」使用 XHTTP 传输，这是 Xray 专有协议，sing-box 核心不支持，无法连接（换 ws/grpc 节点）。');
     case 'tcp':
     case null:
     case '':

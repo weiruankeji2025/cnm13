@@ -66,6 +66,7 @@ ProxyNode? parseShareLink(String link, {String? group}) {
           s.replaceFirst('hy2://', 'hysteria2://'), Protocol.hysteria2, group);
     }
     if (s.startsWith('tuic://')) return _uriNode(s, Protocol.tuic, group);
+    if (s.startsWith('anytls://')) return _uriNode(s, Protocol.anytls, group);
     if (s.startsWith('socks://') || s.startsWith('socks5://')) {
       return _uriNode(
           s.replaceFirst('socks5://', 'socks://'), Protocol.socks, group);
@@ -161,9 +162,15 @@ ProxyNode _uriNode(String s, Protocol proto, String? group) {
     protocol: proto,
     server: u.host,
     port: u.hasPort ? u.port : (isTls ? 443 : 80),
+    // vless/tuic 的 uuid；socks/http 的用户名也存 uuid 字段
+    // （config_gen 读 n.uuid 作 username，此前解析丢弃用户名，
+    // 带账号的 socks/http 节点连不上）。
     uuid: (proto == Protocol.vless || proto == Protocol.tuic)
         ? parts.first
-        : null,
+        : ((proto == Protocol.socks || proto == Protocol.http) &&
+                parts.length > 1
+            ? parts.first
+            : null),
     password: proto == Protocol.vless
         ? null
         : (proto == Protocol.tuic
@@ -251,6 +258,25 @@ List<ProxyNode> _parseSubscription(String content,
       if (j['outbounds'] is List) {
         return parseSingBoxOutbounds(j['outbounds'] as List, group: group);
       }
+      // SIP008 Shadowsocks JSON 订阅：{"servers":[{server,server_port,
+      // password,method,remarks,plugin,plugin_opts}]}
+      if (j['servers'] is List) {
+        return [
+          for (final e in j['servers'] as List)
+            if (e is Map && e['server'] != null)
+              ProxyNode(
+                id: _newId(),
+                name: (e['remarks'] as String?) ??
+                    '${e['server']}:${e['server_port']}',
+                protocol: Protocol.shadowsocks,
+                server: '${e['server']}',
+                port: int.parse('${e['server_port']}'),
+                method: e['method'] as String?,
+                password: e['password'] as String?,
+                group: group,
+              ),
+        ];
+      }
       if (j['add'] != null && j['port'] != null) {
         return [_vmessJson(j, group)];
       }
@@ -304,6 +330,7 @@ List<ProxyNode> parseSingBoxOutbounds(List outbounds, {String? group}) {
       'wireguard' => Protocol.wireguard,
       'socks' => Protocol.socks,
       'http' => Protocol.http,
+      'anytls' => Protocol.anytls,
       _ => null,
     };
     if (proto == null || m['server'] == null) continue;
@@ -350,6 +377,7 @@ List<ProxyNode> parseClashYaml(String text, {String? group}) {
       'wireguard' => Protocol.wireguard,
       'socks5' => Protocol.socks,
       'http' => Protocol.http,
+      'anytls' => Protocol.anytls,
       _ => null,
     };
     if (proto == null) continue;

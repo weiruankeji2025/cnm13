@@ -24,18 +24,18 @@ class SystemProxyState {
   final String? autoConfigUrl;
 
   Map<String, dynamic> toJson() => {
-    'enable': enable,
-    'server': server,
-    'override': override,
-    'autoConfigUrl': autoConfigUrl,
-  };
+        'enable': enable,
+        'server': server,
+        'override': override,
+        'autoConfigUrl': autoConfigUrl,
+      };
 
   factory SystemProxyState.fromJson(Map<String, dynamic> j) => SystemProxyState(
-    enable: (j['enable'] as num?)?.toInt(),
-    server: j['server'] as String?,
-    override: j['override'] as String?,
-    autoConfigUrl: j['autoConfigUrl'] as String?,
-  );
+        enable: (j['enable'] as num?)?.toInt(),
+        server: j['server'] as String?,
+        override: j['override'] as String?,
+        autoConfigUrl: j['autoConfigUrl'] as String?,
+      );
 }
 
 /// 解析 `reg query` 输出（纯函数，可单测）。
@@ -102,7 +102,9 @@ class WindowsSystemProxy {
   WindowsSystemProxy({required this.backupFile, this.port = 2080});
 
   final File backupFile;
-  final int port;
+
+  /// 混合端口（设置页可改，连接前由 bridge 同步）。
+  int port;
 
   static const _key =
       r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings';
@@ -169,7 +171,8 @@ class WindowsSystemProxy {
   }
 
   bool _isOurs(SystemProxyState s) =>
-      s.enable == 1 && (s.server ?? '').contains(proxyServer);
+      (s.enable == 1 && (s.server ?? '').contains(proxyServer)) ||
+      (s.autoConfigUrl ?? '').contains('127.0.0.1');
 
   /// 上次崩溃/强杀遗留：备份还在且系统代理正指向我们时恢复原设置。
   /// 返回 true 表示做过恢复。
@@ -233,11 +236,25 @@ class WindowsSystemProxy {
     await _notify();
   }
 
+  /// PAC 模式接管：写 AutoConfigURL 并关固定代理，备份/恢复同 enable()。
+  Future<void> enablePac(String pacUrl) async {
+    if (!supported) return;
+    if (_active) return;
+    await restoreStale();
+    final current = await _read();
+    _original = current;
+    backupFile.parent.createSync(recursive: true);
+    backupFile.writeAsStringSync(jsonEncode(current.toJson()));
+    await _writeValue('AutoConfigURL', 'REG_SZ', pacUrl);
+    await _writeValue('ProxyEnable', 'REG_DWORD', '0');
+    _active = true;
+    await _notify();
+  }
+
   /// 恢复用户原设置。未接管时无操作（不乱动用户代理）。
   Future<void> restore() async {
     if (!supported || !_active) return;
-    final original =
-        _original ??
+    final original = _original ??
         (backupFile.existsSync()
             ? SystemProxyState.fromJson(
                 jsonDecode(backupFile.readAsStringSync())
@@ -248,5 +265,72 @@ class WindowsSystemProxy {
     _active = false;
     _original = null;
     if (backupFile.existsSync()) backupFile.deleteSync();
+  }
+}
+
+/// PAC 本地托管（v0.4.0）：Windows AutoConfigURL 指向
+/// http://127.0.0.1:<port>/proxy.pac，脚本内容由核心层 generatePacScript 生成。
+class PacServer {
+  HttpServer? _server;
+  int? get port => _server?.port;
+  String? get url =>
+      _server == null ? null : 'http://127.0.0.1:${_server!.port}/proxy.pac';
+
+  Future<String> start(String script) async {
+    await stop();
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    _server = server;
+    server.listen((req) {
+      req.response
+        ..headers.contentType =
+            ContentType('application', 'x-ns-proxy-autoconfig')
+        ..write(script)
+        ..close();
+    });
+    return url!;
+  }
+
+  Future<void> stop() async {
+    await _server?.close(force: true);
+    _server = null;
+  }
+}
+
+/// Windows 开机自启（HKCU Run 键，v0.4.0 对照 v2rayN）。
+/// 纯 reg 命令实现，不引插件；非 Windows 返回 false 不假装。
+class WindowsAutoStart {
+  static const _runKey = r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run';
+  static const _valueName = 'cnm13';
+
+  static bool get supported => Platform.isWindows;
+
+  static Future<bool> setEnabled(bool enabled) async {
+    if (!supported) return false;
+    final ProcessResult r;
+    if (enabled) {
+      final exe = Platform.resolvedExecutable;
+      r = await Process.run('reg', [
+        'add',
+        _runKey,
+        '/v',
+        _valueName,
+        '/t',
+        'REG_SZ',
+        '/d',
+        '"$exe"',
+        '/f',
+      ]).timeout(const Duration(seconds: 10));
+    } else {
+      r = await Process.run('reg', [
+        'delete',
+        _runKey,
+        '/v',
+        _valueName,
+        '/f',
+      ]).timeout(const Duration(seconds: 10));
+      // 值不存在时 delete 返回非 0，关闭场景不算失败。
+      return true;
+    }
+    return r.exitCode == 0;
   }
 }

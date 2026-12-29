@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 enum Protocol {
   vmess,
   vless,
@@ -7,7 +9,8 @@ enum Protocol {
   tuic,
   wireguard,
   socks,
-  http
+  http,
+  anytls
 }
 
 enum ProxyMode { global, bypassCn, rule, direct }
@@ -153,6 +156,171 @@ class ProxyNode {
       );
 
   ProxyNode copy() => ProxyNode.fromJson(toJson());
+
+  /// 跨导入/刷新稳定的节点标识（v0.3.3 节点改名用）。
+  ///
+  /// 节点 [id] 是导入时的时间戳随机值，订阅每次刷新整批换新 id，
+  /// 拿 id 存自定义名刷新即丢。stableKey 只由连接参数决定
+  /// （协议/服务器/端口/凭据/传输/来源订阅），不含 id、名称、延迟：
+  /// 同一节点重新导入或订阅刷新后 key 不变，自定义名覆盖层据此命中；
+  /// 服务器/端口/凭据变了视为另一个节点，旧自定义名不套用。
+  /// 两条连接参数完全相同的节点 key 相同、共用自定义名（本就无法区分）。
+  /// 凭据只参与哈希，key 本身不含明文。
+  String get stableKey {
+    final parts = [
+      protocol.name,
+      server.toLowerCase(),
+      '$port',
+      uuid ?? '',
+      password ?? '',
+      method ?? '',
+      flow ?? '',
+      network ?? '',
+      path ?? '',
+      host ?? '',
+      tls ? 'tls' : '',
+      sni ?? '',
+      insecure ? 'insecure' : '',
+      alpn ?? '',
+      fingerprint ?? '',
+      publicKey ?? '',
+      shortId ?? '',
+      obfs ?? '',
+      obfsPassword ?? '',
+      congestion ?? '',
+      privateKey ?? '',
+      peerPublicKey ?? '',
+      localAddress ?? '',
+      '${alterId ?? ''}',
+      security ?? '',
+      headerType ?? '',
+      group ?? '',
+    ];
+    // FNV-1a 32 位双路（不同初值），拼成 16 位 hex，避免引入 crypto 依赖。
+    int fnv(String s, int seed) {
+      var h = seed;
+      for (final b in utf8.encode(s)) {
+        h ^= b;
+        h = (h * 0x01000193) & 0xFFFFFFFF;
+      }
+      return h;
+    }
+
+    final joined = parts.join('\u0000');
+    final a = fnv(joined, 0x811c9dc5);
+    final b = fnv(joined, 0x01000193 ^ 0x811c9dc5);
+    return 'k${a.toRadixString(16).padLeft(8, '0')}'
+        '${b.toRadixString(16).padLeft(8, '0')}';
+  }
+
+  /// 生成分享链接（复制链接/编辑链接用），[displayName] 为展示名
+  /// （自定义名优先）。WireGuard 无通用分享链接格式，返回 null。
+  String? toShareLink({String? displayName}) {
+    final label = displayName ?? name;
+    final frag = Uri.encodeComponent(label);
+    String enc(String? v) => Uri.encodeComponent(v ?? '');
+    final hostPort = server.contains(':') && !server.startsWith('[')
+        ? '[$server]:$port'
+        : '$server:$port';
+    Map<String, String> q(Map<String, String?> m) => {
+          for (final e in m.entries)
+            if (e.value != null && e.value!.isNotEmpty) e.key: e.value!,
+        };
+    String query(Map<String, String> m) => m.isEmpty
+        ? ''
+        : '?${m.entries.map((e) => '${e.key}=${enc(e.value)}').join('&')}';
+    switch (protocol) {
+      case Protocol.vmess:
+        final j = <String, dynamic>{
+          'v': '2',
+          'ps': label,
+          'add': server,
+          'port': '$port',
+          'id': uuid ?? '',
+          'aid': '${alterId ?? 0}',
+          'scy': security ?? 'auto',
+          'net': network ?? 'tcp',
+          'type': headerType ?? 'none',
+          'host': host ?? '',
+          'path': path ?? '',
+          'tls': tls ? 'tls' : '',
+          'sni': sni ?? '',
+          'alpn': alpn ?? '',
+          'fp': fingerprint ?? '',
+        };
+        return 'vmess://${base64.encode(utf8.encode(jsonEncode(j)))}';
+      case Protocol.vless:
+        final params = q({
+          'encryption': 'none',
+          'security': publicKey != null ? 'reality' : (tls ? 'tls' : 'none'),
+          'flow': flow,
+          'type': network ?? 'tcp',
+          'path': path,
+          'host': host,
+          'sni': sni,
+          'fp': fingerprint,
+          'pbk': publicKey,
+          'sid': shortId,
+          'alpn': alpn,
+          'allowInsecure': insecure ? '1' : null,
+        });
+        return 'vless://${enc(uuid)}@$hostPort${query(params)}#$frag';
+      case Protocol.trojan:
+        final params = q({
+          'security': 'tls',
+          'type': network ?? 'tcp',
+          'path': path,
+          'host': host,
+          'sni': sni,
+          'fp': fingerprint,
+          'alpn': alpn,
+          'allowInsecure': insecure ? '1' : null,
+        });
+        return 'trojan://${enc(password)}@$hostPort${query(params)}#$frag';
+      case Protocol.shadowsocks:
+        final userinfo =
+            base64.encode(utf8.encode('${method ?? ''}:${password ?? ''}'));
+        return 'ss://$userinfo@$hostPort#$frag';
+      case Protocol.hysteria2:
+        final params = q({
+          'sni': sni,
+          'insecure': insecure ? '1' : null,
+          'obfs': obfs,
+          'obfs-password': obfsPassword,
+          'alpn': alpn,
+        });
+        return 'hysteria2://${enc(password)}@$hostPort${query(params)}#$frag';
+      case Protocol.tuic:
+        final params = q({
+          'congestion_control': congestion,
+          'sni': sni,
+          'alpn': alpn,
+          'allow_insecure': insecure ? '1' : null,
+        });
+        return 'tuic://${enc(uuid)}:${enc(password)}@$hostPort'
+            '${query(params)}#$frag';
+      case Protocol.socks:
+        final auth = (password == null || password!.isEmpty)
+            ? ''
+            : '${enc(uuid ?? '')}:${enc(password)}@';
+        return 'socks://$auth$hostPort#$frag';
+      case Protocol.http:
+        final auth = (password == null || password!.isEmpty)
+            ? ''
+            : '${enc(uuid ?? '')}:${enc(password)}@';
+        return '${tls ? 'https' : 'http'}://$auth$hostPort#$frag';
+      case Protocol.anytls:
+        final params = q({
+          'sni': sni,
+          'insecure': insecure ? '1' : null,
+          'fp': fingerprint,
+          'alpn': alpn,
+        });
+        return 'anytls://${enc(password)}@$hostPort${query(params)}#$frag';
+      case Protocol.wireguard:
+        return null;
+    }
+  }
 }
 
 class NodeStore {

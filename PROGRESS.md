@@ -66,3 +66,13 @@
 - 核心配置：log warn、DNS 分流（国内域名本地解析/其余远程DoH）、prefer_ipv4、乐观DNS缓存+store_dns、sniff action、tcp_fast_open、规则集7天更新、urltest idle_timeout、cache.db 可写目录；multiplex 可选默认关。附带修 Reality 无 fp 缺 uTLS 拒启动。
 - UI：全页每秒重绘改局部刷新、流量改 /traffic 流式零轮询、测延迟限并发8、子进程日志限流、ProxyOverride 补 127.*、HttpClient 复用。
 - 验证：核心单测 66/66、sing-box check 11/11、本地 VMess e2e 吞吐新旧均 ~1.2-1.6GB/s（回环饱和无差异）；Windows 真机速度/卡顿待用户复测。
+
+## 2026-12-29 v0.4.0 对照 v2rayN 大补齐（用户要求复刻+改善，改名并入）
+- 起因：用户实测 v0.3.2 节点不能改名，随后要求把 v2rayN 功能复刻一遍并改善。先做对照清单 dist/v0.4.0/FEATURE-CHECKLIST.md（约130项），能做的全部实现，做不到的写清原因。
+- 改名：自定义名覆盖层 customNodeNames（key=连接参数稳定哈希 stableKey），手动/订阅节点统一，订阅刷新整批换 id 不覆盖，空名拒绝、重名允许提示、恢复原名、取消不改；入口铅笔按钮+长按+⋮菜单，全处展示名。
+- 节点：搜索/排序（延迟/名称/协议，收藏置顶）/去重/多选批量删与导出/复制分享链接/二维码（qr_flutter）/编辑链接/编辑字段表单/手动填写/剪贴板导入/单节点延迟/真连接延迟（Clash API）/下载测速。
+- 订阅：备注/分组/自动更新间隔（启动到期自动刷）/全部更新/上次更新时间；SIP008 解析。
+- 设置：混合端口/局域网/嗅探/UDP（路由拦截）/远程+本地 DNS/策略/系统代理自动·PAC（本地托管）·关闭/Mux/TFO/TLS Fragment/日志级别/开机自启（注册表）/检查更新/Geo 规则集清缓存重下；日志页、核心配置查看复制、一键诊断（端口/系统代理/出口IP对比/DNS）、备份恢复、累计流量（总量+单节点）。
+- 协议：新增 AnyTLS、HTTPUpgrade 传输（sing-box 1.14.12 check 实测通过）；XHTTP/mKCP 明确报错不支持；顺带修 socks/http 用户名导入被丢弃。
+- 未做：托盘最小化/全局热键（tray/window/hotkey 插件链新增约28个依赖且 Windows 构建未验证，不硬塞半成品）、Xray 双核心（v0.5 评估）、Windows 摄像头扫码、进程规则、FakeIP 等，见对照清单。
+- 验证：核心单测 94/94（新增20：改名重启/刷新不覆盖/搜索排序去重/分享链接往返/订阅设置备份流量/PAC/配置新选项/AnyTLS/HTTPUpgrade/SIP008）；dart analyze 核心无问题，UI 仅本机新版 Flutter 的 material 弃用 info（既有）；Windows/Android 真机、卓易通均未实测。

@@ -51,6 +51,7 @@ class ConnectRequest {
     this.activeGroupId,
     this.chain,
     this.customRules = const [],
+    this.settings,
   });
 
   final List<NodeItem> nodes;
@@ -59,6 +60,9 @@ class ConnectRequest {
   final String? activeGroupId;
   final core.ChainConfig? chain;
   final List<core.CustomRule> customRules;
+
+  /// 应用设置（入站/DNS/系统代理/高级参数），null 用默认。
+  final core.AppSettings? settings;
 }
 
 class NodeItem {
@@ -86,8 +90,17 @@ class NodeItem {
         coreNode: coreNode,
       );
 
-  factory NodeItem.fromCore(core.ProxyNode n) => NodeItem(
-        name: n.name,
+  NodeItem withName(String newName) => NodeItem(
+        name: newName,
+        protocol: protocol,
+        address: address,
+        latencyMs: latencyMs,
+        coreNode: coreNode,
+      );
+
+  factory NodeItem.fromCore(core.ProxyNode n, {String? displayName}) =>
+      NodeItem(
+        name: displayName ?? n.name,
         protocol: n.protocol.name,
         address: '${n.server}:${n.port}',
         latencyMs: n.latencyMs,
@@ -130,13 +143,42 @@ abstract interface class CoreBridge {
   /// 真实累计流量（Clash API /traffic 流式增量累计，/connections 兜底）；
   /// 未连接返回 null。
   Future<TrafficStats?> traffic();
+
+  /// 核心日志（最近若干行，日志页查看）。
+  List<String> get logs;
+  void clearLogs();
+
+  /// 最近一次生成的 sing-box 配置 JSON（配置查看/导出，未连接过为 null）。
+  String? get lastConfigJson;
+
+  /// 真连接延迟（Clash API 对 outbound 做 urltest 式探测）；
+  /// 未连接返回 null 并在 [connectionStatus] 说明。
+  Future<int?> testRealLatency(NodeItem node);
+
+  /// 下载测速（经代理拉测速文件算 Mbps）；未连接抛 CoreException。
+  Future<double> speedTestMbps();
+
+  /// 一键诊断：逐项检查返回人话报告行。
+  Future<List<String>> diagnose({required bool connected});
+
+  /// 检查更新：返回 (最新版本号, Release 页 URL)，无更新/失败返回 null。
+  Future<(String, String)?> checkUpdate(String currentVersion);
+
+  /// 清理规则集/DNS 缓存（Geo 数据更新：下次连接重新下载）。
+  Future<void> clearRuleCache();
+
+  /// 同步设置（端口/系统代理模式等，连接与诊断共用）。
+  void applySettings(core.AppSettings settings);
 }
 
 class RealCoreBridge implements CoreBridge {
   RealCoreBridge();
 
   static const _channel = MethodChannel('org.weiruan.cnm13/core');
-  static const _mixedPort = 2080;
+  int _mixedPort = 2080;
+  core.AppSettings _settings = core.AppSettings();
+  final PacServer _pacServer = PacServer();
+  String? _lastConfigJson;
   static const _clashPort = 9090;
 
   ProxyMode _mode = ProxyMode.bypassMainland;
@@ -145,6 +187,19 @@ class RealCoreBridge implements CoreBridge {
   ConnectRequest? _currentRequest;
   core.SingBoxProcess? _process;
   final List<String> _recentLogs = [];
+  @override
+  List<String> get logs => List.unmodifiable(_recentLogs);
+  @override
+  void clearLogs() => _recentLogs.clear();
+  @override
+  String? get lastConfigJson => _lastConfigJson;
+  @override
+  void applySettings(core.AppSettings settings) {
+    _settings = settings;
+    _mixedPort = settings.mixedPort;
+    _proxy.port = settings.mixedPort;
+  }
+
   String? _connectionStatus;
   bool? _selfTestOk;
   WindowsSystemProxy? _systemProxy;
@@ -171,7 +226,7 @@ class RealCoreBridge implements CoreBridge {
   /// 订阅拉取等普通请求。
   HttpClient get _httpClient => _httpClientInstance ??= HttpClient()
     ..connectionTimeout = const Duration(seconds: 15)
-    ..userAgent = 'cnm13/0.3.2';
+    ..userAgent = 'cnm13/0.4.0';
 
   // /traffic 流式累计（见 traffic()）。
   StreamSubscription<String>? _trafficSub;
@@ -273,7 +328,7 @@ class RealCoreBridge implements CoreBridge {
       }
     }
     try {
-      return core.generateSingBoxConfig(
+      final generated = core.generateSingBoxConfig(
         coreNodes,
         node.coreNode?.id,
         _mode.coreMode,
@@ -281,9 +336,16 @@ class RealCoreBridge implements CoreBridge {
           mixedPort: _mixedPort,
           tun: tun,
           clashApiPort: _clashPort,
-          // info 级别每条连接/DNS 都打一行，洪流进 UI isolate 是卡顿源；
-          // warn 仍保留启动失败/节点不通等关键日志。
-          logLevel: 'warn',
+          allowLan: _settings.allowLan,
+          sniff: _settings.sniff,
+          udpEnabled: _settings.udpEnabled,
+          remoteDnsServer: _settings.remoteDnsServer,
+          localDnsServer: _settings.localDnsServer,
+          dnsStrategy: _settings.dnsStrategy,
+          multiplex: _settings.multiplex,
+          tcpFastOpen: _settings.tcpFastOpen,
+          tlsFragment: _settings.tlsFragment,
+          logLevel: _settings.logLevel,
           // cache.db 放可写配置目录：装 Program Files 时工作目录
           // 可能不可写，DNS/规则集缓存落不了盘会每次重下重解析。
           cacheFilePath:
@@ -294,6 +356,8 @@ class RealCoreBridge implements CoreBridge {
         chain: request?.chain,
         customRules: request?.customRules ?? const [],
       );
+      _lastConfigJson = const JsonEncoder.withIndent('  ').convert(generated);
+      return generated;
     } on ArgumentError catch (e) {
       throw CoreException('${e.message}');
     }
@@ -346,7 +410,7 @@ class RealCoreBridge implements CoreBridge {
     _recentLogs.clear();
     process.logs.listen((line) {
       _recentLogs.add(line);
-      if (_recentLogs.length > 30) {
+      if (_recentLogs.length > 300) {
         _recentLogs.removeRange(0, _recentLogs.length - 30);
       }
     });
@@ -393,10 +457,19 @@ class RealCoreBridge implements CoreBridge {
   Future<void> _afterConnected(NodeItem node) async {
     final parts = <String>[];
     var proxyError = '';
-    if (Platform.isWindows && !_tun) {
+    if (Platform.isWindows &&
+        !_tun &&
+        _settings.systemProxyMode != core.SystemProxyMode.off) {
       try {
-        await _proxy.enable();
-        parts.add('系统代理已接管 127.0.0.1:$_mixedPort，浏览器直接可用');
+        if (_settings.systemProxyMode == core.SystemProxyMode.pac) {
+          final pacUrl = await _pacServer
+              .start(core.generatePacScript(mixedPort: _mixedPort));
+          await _proxy.enablePac(pacUrl);
+          parts.add('系统代理 PAC 已接管（国内直连/其余走代理）');
+        } else {
+          await _proxy.enable();
+          parts.add('系统代理已接管 127.0.0.1:$_mixedPort，浏览器直接可用');
+        }
       } catch (e) {
         proxyError = '$e';
         parts.add(
@@ -406,6 +479,9 @@ class RealCoreBridge implements CoreBridge {
       }
     } else if (_tun) {
       parts.add('TUN 模式，全部流量走节点');
+    } else if (Platform.isWindows &&
+        _settings.systemProxyMode == core.SystemProxyMode.off) {
+      parts.add('系统代理未接管（设置里关了），浏览器需手动指向 127.0.0.1:$_mixedPort');
     } else {
       parts.add(
         '本地代理 127.0.0.1:$_mixedPort'
@@ -495,6 +571,7 @@ class RealCoreBridge implements CoreBridge {
       try {
         await _proxy.restore();
       } catch (_) {}
+      await _pacServer.stop();
     }
     if (Platform.isAndroid || Platform.isIOS) {
       try {
@@ -771,5 +848,139 @@ class RealCoreBridge implements CoreBridge {
     } catch (_) {
       return null;
     }
+  }
+
+  @override
+  Future<int?> testRealLatency(NodeItem node) async {
+    final tag = node.coreNode?.tag;
+    if (tag == null || _current == null) return null;
+    try {
+      final uri = Uri.parse(
+          'http://127.0.0.1:$_clashPort/proxies/${Uri.encodeComponent(tag)}/delay'
+          '?url=${Uri.encodeComponent('https://www.gstatic.com/generate_204')}'
+          '&timeout=5000');
+      final req = await _clashClient.getUrl(uri);
+      final resp = await req.close().timeout(const Duration(seconds: 8));
+      final body = await resp.transform(utf8.decoder).join();
+      if (resp.statusCode != 200) return null;
+      return ((jsonDecode(body) as Map)['delay'] as num?)?.toInt();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<double> speedTestMbps() async {
+    if (_current == null) {
+      throw CoreException('先连接节点再测速（测速走代理流量）。');
+    }
+    const bytes = 10000000;
+    final sw = Stopwatch()..start();
+    var got = 0;
+    final req = await _proxyClient
+        .getUrl(Uri.parse('https://speed.cloudflare.com/__down?bytes=$bytes'));
+    final resp = await req.close().timeout(const Duration(seconds: 20));
+    await for (final chunk in resp.timeout(const Duration(seconds: 30))) {
+      got += chunk.length;
+    }
+    sw.stop();
+    if (got == 0 || sw.elapsedMilliseconds == 0) {
+      throw CoreException('测速没拉到数据，节点可能不通。');
+    }
+    return got * 8 / (sw.elapsedMilliseconds / 1000) / 1000000;
+  }
+
+  @override
+  Future<List<String>> diagnose({required bool connected}) async {
+    final lines = <String>[];
+    lines.add(connected ? '✓ 核心状态：已连接 ${_current?.name ?? ''}' : '✗ 核心状态：未连接');
+    // 本地代理端口
+    try {
+      final socket = await Socket.connect('127.0.0.1', _mixedPort,
+          timeout: const Duration(seconds: 2));
+      socket.destroy();
+      lines.add('✓ 本地代理端口 127.0.0.1:$_mixedPort 监听正常');
+    } catch (_) {
+      lines.add('✗ 本地代理端口 127.0.0.1:$_mixedPort 未监听（未连接或核心没起来）');
+    }
+    if (Platform.isWindows) {
+      lines.add(_tun
+          ? '• 系统代理：TUN 模式接管全部流量'
+          : switch (_settings.systemProxyMode) {
+              core.SystemProxyMode.auto => '• 系统代理：自动接管模式',
+              core.SystemProxyMode.pac => '• 系统代理：PAC 模式（国内直连）',
+              core.SystemProxyMode.off => '⚠ 系统代理：已关闭，浏览器不会自动走代理',
+            });
+    }
+    // 出口 IP（经代理 vs 直连对比，粗查代理是否真生效/DNS 泄漏风险）
+    Future<String?> exitIp(HttpClient client) async {
+      try {
+        final req = await client
+            .getUrl(Uri.parse('https://www.cloudflare.com/cdn-cgi/trace'));
+        final resp = await req.close().timeout(const Duration(seconds: 8));
+        final body = await resp.transform(utf8.decoder).join();
+        for (final line in body.split('\n')) {
+          if (line.startsWith('ip=')) return line.substring(3).trim();
+        }
+      } catch (_) {}
+      return null;
+    }
+
+    final directClient = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 6)
+      ..findProxy = (_) => 'DIRECT';
+    final directIp = await exitIp(directClient);
+    directClient.close(force: true);
+    lines.add(
+        directIp == null ? '⚠ 直连出口 IP：测不到（本机直连外网可能受限）' : '• 直连出口 IP：$directIp');
+    if (connected) {
+      final proxyIp = await exitIp(_proxyClient);
+      if (proxyIp == null) {
+        lines.add('✗ 代理出口 IP：测不到，节点可能不通（延迟通不代表能代理）');
+      } else if (directIp != null && proxyIp == directIp) {
+        lines.add('⚠ 代理出口 IP 与直连相同（$proxyIp），流量可能没走代理');
+      } else {
+        lines.add('✓ 代理出口 IP：$proxyIp（与直连不同，代理真生效）');
+      }
+      lines.add(_selfTestOk == true ? '✓ 连接自检：通过' : '⚠ 连接自检：未通过或未测，见连接状态提示');
+    }
+    lines.add('• DNS：远程 ${_settings.remoteDnsServer}（经代理）/ '
+        '本地 ${_settings.localDnsServer}（国内域名），策略 ${_settings.dnsStrategy}');
+    return lines;
+  }
+
+  @override
+  Future<(String, String)?> checkUpdate(String currentVersion) async {
+    try {
+      final req = await _httpClient.getUrl(Uri.parse(
+          'https://api.github.com/repos/weiruankeji2025/cnm13/releases/latest'));
+      req.headers.set('Accept', 'application/vnd.github+json');
+      final resp = await req.close().timeout(const Duration(seconds: 10));
+      final body = await resp.transform(utf8.decoder).join();
+      if (resp.statusCode != 200) return null;
+      final j = jsonDecode(body) as Map;
+      final tag = (j['tag_name'] as String? ?? '').replaceFirst('v', '');
+      final url = j['html_url'] as String? ?? '';
+      if (tag.isEmpty || url.isEmpty) return null;
+      int cmp(String a, String b) {
+        final pa = a.split('.').map((e) => int.tryParse(e) ?? 0).toList();
+        final pb = b.split('.').map((e) => int.tryParse(e) ?? 0).toList();
+        for (var i = 0; i < 3; i++) {
+          final d = (i < pa.length ? pa[i] : 0) - (i < pb.length ? pb[i] : 0);
+          if (d != 0) return d;
+        }
+        return 0;
+      }
+
+      return cmp(tag, currentVersion) > 0 ? (tag, url) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> clearRuleCache() async {
+    final cache = File('${_configDir().path}${Platform.pathSeparator}cache.db');
+    if (await cache.exists()) await cache.delete();
   }
 }

@@ -14,12 +14,173 @@ import 'policy.dart';
 /// 主题选择（核心层不依赖 Flutter，用自己的枚举，UI 层映射 ThemeMode）。
 enum AppThemeMode { light, dark, system }
 
+/// 订阅元数据（v0.4.0，对照 v2rayN 订阅管理）：备注/分组/自动更新间隔/
+/// 上次更新时间。节点本身仍存 AppState.nodes，靠 ProxyNode.group==url 关联。
+class SubscriptionInfo {
+  String url;
+  String remark;
+  String group;
+
+  /// 自动更新间隔小时数，0=不自动更新。
+  int autoUpdateHours;
+  int? lastUpdatedMs;
+
+  SubscriptionInfo({
+    required this.url,
+    this.remark = '',
+    this.group = '',
+    this.autoUpdateHours = 0,
+    this.lastUpdatedMs,
+  });
+
+  String get displayName => remark.trim().isNotEmpty ? remark.trim() : url;
+
+  bool get dueForUpdate {
+    if (autoUpdateHours <= 0) return false;
+    final last = lastUpdatedMs;
+    if (last == null) return true;
+    return DateTime.now().millisecondsSinceEpoch - last >=
+        autoUpdateHours * 3600 * 1000;
+  }
+
+  Map<String, dynamic> toJson() => {
+        'url': url,
+        'remark': remark,
+        'group': group,
+        'autoUpdateHours': autoUpdateHours,
+        'lastUpdatedMs': lastUpdatedMs,
+      }..removeWhere((k, v) => v == null);
+
+  factory SubscriptionInfo.fromJson(Map<String, dynamic> j) => SubscriptionInfo(
+        url: j['url'] as String,
+        remark: j['remark'] as String? ?? '',
+        group: j['group'] as String? ?? '',
+        autoUpdateHours: (j['autoUpdateHours'] as num?)?.toInt() ?? 0,
+        lastUpdatedMs: (j['lastUpdatedMs'] as num?)?.toInt(),
+      );
+}
+
+/// 系统代理模式（Windows）：自动设置 / PAC / 不接管。
+enum SystemProxyMode { auto, pac, off }
+
+/// 节点列表排序方式。
+enum NodeSortMode { defaultOrder, latency, name, protocol }
+
+/// 应用设置（v0.4.0，对照 v2rayN 设置页）：入站/DNS/系统代理/
+/// 自启/托盘/更新检查/高级参数。全部持久化，重启恢复。
+class AppSettings {
+  int mixedPort;
+  bool allowLan;
+  bool sniff;
+  bool udpEnabled;
+  String remoteDnsServer;
+  String localDnsServer;
+  String dnsStrategy; // prefer_ipv4 / prefer_ipv6 / ipv4_only / ipv6_only
+  SystemProxyMode systemProxyMode;
+  bool autoStart;
+  bool checkUpdateOnStart;
+  bool multiplex;
+  bool tcpFastOpen;
+  bool tlsFragment;
+  NodeSortMode nodeSort;
+  String logLevel; // warn / info / debug
+
+  AppSettings({
+    this.mixedPort = 2080,
+    this.allowLan = false,
+    this.sniff = true,
+    this.udpEnabled = true,
+    this.remoteDnsServer = '1.1.1.1',
+    this.localDnsServer = '223.5.5.5',
+    this.dnsStrategy = 'prefer_ipv4',
+    this.systemProxyMode = SystemProxyMode.auto,
+    this.autoStart = false,
+    this.checkUpdateOnStart = true,
+    this.multiplex = false,
+    this.tcpFastOpen = true,
+    this.tlsFragment = false,
+    this.nodeSort = NodeSortMode.defaultOrder,
+    this.logLevel = 'warn',
+  });
+
+  /// 设置校验：端口范围/DNS 非空/策略枚举，返回错误文案或 null。
+  String? validate() {
+    if (mixedPort < 1 || mixedPort > 65535) return '混合端口须在 1-65535 之间';
+    if (remoteDnsServer.trim().isEmpty) return '远程 DNS 不能为空';
+    if (localDnsServer.trim().isEmpty) return '本地 DNS 不能为空';
+    const strategies = {
+      'prefer_ipv4',
+      'prefer_ipv6',
+      'ipv4_only',
+      'ipv6_only',
+    };
+    if (!strategies.contains(dnsStrategy)) return 'DNS 策略无效：$dnsStrategy';
+    const levels = {'warn', 'info', 'debug'};
+    if (!levels.contains(logLevel)) return '日志级别无效：$logLevel';
+    return null;
+  }
+
+  Map<String, dynamic> toJson() => {
+        'mixedPort': mixedPort,
+        'allowLan': allowLan,
+        'sniff': sniff,
+        'udpEnabled': udpEnabled,
+        'remoteDnsServer': remoteDnsServer,
+        'localDnsServer': localDnsServer,
+        'dnsStrategy': dnsStrategy,
+        'systemProxyMode': systemProxyMode.name,
+        'autoStart': autoStart,
+        'checkUpdateOnStart': checkUpdateOnStart,
+        'multiplex': multiplex,
+        'tcpFastOpen': tcpFastOpen,
+        'tlsFragment': tlsFragment,
+        'nodeSort': nodeSort.name,
+        'logLevel': logLevel,
+      };
+
+  factory AppSettings.fromJson(Map<String, dynamic> j) => AppSettings(
+        mixedPort: (j['mixedPort'] as num?)?.toInt() ?? 2080,
+        allowLan: j['allowLan'] as bool? ?? false,
+        sniff: j['sniff'] as bool? ?? true,
+        udpEnabled: j['udpEnabled'] as bool? ?? true,
+        remoteDnsServer: j['remoteDnsServer'] as String? ?? '1.1.1.1',
+        localDnsServer: j['localDnsServer'] as String? ?? '223.5.5.5',
+        dnsStrategy: j['dnsStrategy'] as String? ?? 'prefer_ipv4',
+        systemProxyMode:
+            SystemProxyMode.values.asNameMap()[j['systemProxyMode']] ??
+                SystemProxyMode.auto,
+        autoStart: j['autoStart'] as bool? ?? false,
+        checkUpdateOnStart: j['checkUpdateOnStart'] as bool? ?? true,
+        multiplex: j['multiplex'] as bool? ?? false,
+        tcpFastOpen: j['tcpFastOpen'] as bool? ?? true,
+        tlsFragment: j['tlsFragment'] as bool? ?? false,
+        nodeSort: NodeSortMode.values.asNameMap()[j['nodeSort']] ??
+            NodeSortMode.defaultOrder,
+        logLevel: j['logLevel'] as String? ?? 'warn',
+      );
+}
+
 class AppState {
   /// 持久化格式版本，结构变更时递增并在 fromJson 做兼容。
   static const int schemaVersion = 1;
 
   List<ProxyNode> nodes;
-  List<String> subscriptionUrls;
+  List<SubscriptionInfo> subscriptions;
+
+  /// 旧版订阅 URL 列表视图（与 subscriptions 同步，供兼容代码读）。
+  List<String> get subscriptionUrls => [for (final s in subscriptions) s.url];
+
+  /// 节点自定义名覆盖层（v0.3.3 改名，v0.4.0 并入）：
+  /// key=ProxyNode.stableKey，value=用户改的名字。订阅刷新整批换节点
+  /// id 也不丢；手动/订阅节点统一走这里，原名保留可恢复。
+  Map<String, String> customNodeNames;
+
+  AppSettings settings;
+
+  /// 累计流量（字节，跨重启累计；单节点按 stableKey 记）。
+  int totalUpBytes;
+  int totalDownBytes;
+  Map<String, List<int>> nodeTrafficBytes;
   String? selectedNodeId;
   AppThemeMode themeMode;
   ProxyMode mode;
@@ -33,7 +194,13 @@ class AppState {
 
   AppState({
     List<ProxyNode>? nodes,
+    List<SubscriptionInfo>? subscriptions,
     List<String>? subscriptionUrls,
+    Map<String, String>? customNodeNames,
+    AppSettings? settings,
+    this.totalUpBytes = 0,
+    this.totalDownBytes = 0,
+    Map<String, List<int>>? nodeTrafficBytes,
     this.selectedNodeId,
     this.themeMode = AppThemeMode.light,
     this.mode = ProxyMode.bypassCn,
@@ -43,7 +210,14 @@ class AppState {
     ChainConfig? chain,
     List<CustomRule>? customRules,
   })  : nodes = nodes ?? [],
-        subscriptionUrls = subscriptionUrls ?? [],
+        subscriptions = subscriptions ??
+            [
+              for (final u in subscriptionUrls ?? const <String>[])
+                SubscriptionInfo(url: u),
+            ],
+        customNodeNames = customNodeNames ?? {},
+        settings = settings ?? AppSettings(),
+        nodeTrafficBytes = nodeTrafficBytes ?? {},
         groups = groups ?? defaultStrategyGroups(),
         chain = chain ?? ChainConfig(),
         customRules = customRules ?? [] {
@@ -76,10 +250,92 @@ class AppState {
     return null;
   }
 
+  /// 节点展示名：自定义名优先，否则原名。
+  String displayName(ProxyNode node) =>
+      customNodeNames[node.stableKey] ?? node.name;
+
+  bool hasCustomName(ProxyNode node) =>
+      customNodeNames.containsKey(node.stableKey);
+
+  /// 改名：空名拒绝（返回 false）；改回原名等于清除自定义名；
+  /// 重名允许（靠地址/协议区分，UI 提示）。只改覆盖层，
+  /// 调用方负责立即落盘。
+  bool renameNode(ProxyNode node, String newName) {
+    final name = newName.trim();
+    if (name.isEmpty) return false;
+    if (name == node.name) {
+      customNodeNames.remove(node.stableKey);
+    } else {
+      customNodeNames[node.stableKey] = name;
+    }
+    return true;
+  }
+
+  /// 恢复原名。
+  void clearCustomName(ProxyNode node) =>
+      customNodeNames.remove(node.stableKey);
+
+  /// 删除节点时清理其自定义名（还有同 stableKey 节点时保留）。
+  void pruneCustomNameFor(ProxyNode removed) {
+    final stillThere = nodes
+        .any((n) => n.id != removed.id && n.stableKey == removed.stableKey);
+    if (!stillThere) customNodeNames.remove(removed.stableKey);
+  }
+
+  SubscriptionInfo? subscriptionByUrl(String url) {
+    for (final s in subscriptions) {
+      if (s.url == url) return s;
+    }
+    return null;
+  }
+
+  /// 累加流量增量（UI 采样差值调用），单节点同步记账。
+  void addTraffic(int upDelta, int downDelta, {ProxyNode? node}) {
+    if (upDelta <= 0 && downDelta <= 0) return;
+    totalUpBytes += upDelta < 0 ? 0 : upDelta;
+    totalDownBytes += downDelta < 0 ? 0 : downDelta;
+    if (node != null) {
+      final cur = nodeTrafficBytes[node.stableKey] ?? [0, 0];
+      nodeTrafficBytes[node.stableKey] = [
+        cur[0] + (upDelta < 0 ? 0 : upDelta),
+        cur[1] + (downDelta < 0 ? 0 : downDelta),
+      ];
+    }
+  }
+
+  /// 备份导出：带元信息的完整状态 JSON（可粘贴/存文件恢复）。
+  String exportBackup() => jsonEncode({
+        'app': 'cnm13',
+        'backupVersion': 1,
+        'exportedAt': DateTime.now().toIso8601String(),
+        'state': toJson(),
+      });
+
+  /// 备份恢复：接受 exportBackup 文本或裸状态 JSON；
+  /// 结构不对抛 FormatException，不静默吞。
+  static AppState importBackup(String text) {
+    final decoded = jsonDecode(text.trim());
+    if (decoded is! Map) throw const FormatException('备份内容不是 JSON 对象');
+    final map = decoded.cast<String, dynamic>();
+    final stateMap = map['state'] is Map
+        ? (map['state'] as Map).cast<String, dynamic>()
+        : map;
+    if (stateMap['nodes'] is! List) {
+      throw const FormatException('备份里没有节点数据，文件可能不对');
+    }
+    return AppState.fromJson(stateMap);
+  }
+
   Map<String, dynamic> toJson() => {
         'version': schemaVersion,
         'nodes': [for (final n in nodes) n.toJson()],
+        'subscriptions': [for (final s in subscriptions) s.toJson()],
         'subscriptionUrls': subscriptionUrls,
+        'customNodeNames': customNodeNames,
+        'settings': settings.toJson(),
+        'totalUpBytes': totalUpBytes,
+        'totalDownBytes': totalDownBytes,
+        'nodeTrafficBytes': nodeTrafficBytes,
         'selectedNodeId': selectedNodeId,
         'themeMode': themeMode.name,
         'mode': mode.name,
@@ -112,12 +368,31 @@ class AppState {
     }
 
     final groups = parseList(j['groups'], StrategyGroup.fromJson);
+    final subs = parseList(j['subscriptions'], SubscriptionInfo.fromJson);
     return AppState(
       nodes: parseList(j['nodes'], ProxyNode.fromJson),
+      // 新格式 subscriptions 优先；旧状态只有 subscriptionUrls 时迁移。
+      subscriptions: subs.isNotEmpty ? subs : null,
       subscriptionUrls: [
         for (final e in (j['subscriptionUrls'] as List? ?? const []))
           e.toString(),
       ],
+      customNodeNames: {
+        for (final e in ((j['customNodeNames'] as Map?) ?? const {}).entries)
+          '${e.key}': '${e.value}',
+      },
+      settings: j['settings'] is Map
+          ? AppSettings.fromJson((j['settings'] as Map).cast<String, dynamic>())
+          : AppSettings(),
+      totalUpBytes: (j['totalUpBytes'] as num?)?.toInt() ?? 0,
+      totalDownBytes: (j['totalDownBytes'] as num?)?.toInt() ?? 0,
+      nodeTrafficBytes: {
+        for (final e in ((j['nodeTrafficBytes'] as Map?) ?? const {}).entries)
+          '${e.key}': [
+            for (final v in (e.value as List? ?? const [0, 0]))
+              (v as num).toInt(),
+          ],
+      },
       selectedNodeId: j['selectedNodeId'] as String?,
       themeMode:
           AppThemeMode.values.asNameMap()[j['themeMode']] ?? AppThemeMode.light,

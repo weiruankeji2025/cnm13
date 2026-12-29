@@ -2,9 +2,12 @@ import 'dart:async';
 
 import 'package:cnm13_core/cnm13_core.dart' as core;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 import 'core_bridge.dart';
 import 'persistence.dart';
+import 'system_proxy.dart';
 import 'theme.dart';
 
 /// 延迟着色：绿 <150ms，黄 150–399ms，红 >=400ms，未测为灰。
@@ -24,6 +27,7 @@ enum _Section {
   groups('策略组', Icons.account_tree_outlined),
   chain('链式代理', Icons.link_outlined),
   rules('分流规则', Icons.rule_outlined),
+  logs('日志', Icons.terminal_outlined),
   perks('薅羊毛', Icons.redeem_outlined),
   settings('设置', Icons.settings_outlined);
 
@@ -97,6 +101,9 @@ class _HomePageState extends State<HomePage> {
   int _selectedNodeIndex = 0;
   Timer? _timer;
   List<NodeItem> _nodes = [];
+  String _nodeQuery = '';
+  final Set<String> _checkedNodeIds = {};
+  bool _multiSelect = false;
 
   bool get _hasRealNodes => _nodes.isNotEmpty;
   core.AppState get _state => widget.state;
@@ -128,7 +135,8 @@ class _HomePageState extends State<HomePage> {
     // 恢复持久化状态：模式/TUN/节点/选中节点。
     _mode = ProxyMode.fromCore(_state.mode);
     _tunEnabled = _state.tunEnabled;
-    _nodes = _state.nodes.map(NodeItem.fromCore).toList();
+    _nodes = _withDisplayNames(_state.nodes.map(NodeItem.fromCore).toList());
+    _bridge.applySettings(_state.settings);
     final idx = _nodes.indexWhere(
       (n) => n.coreNode?.id == _state.selectedNodeId,
     );
@@ -138,6 +146,10 @@ class _HomePageState extends State<HomePage> {
       bridge.restoreSettings(mode: _mode, tun: _tunEnabled);
     }
     _syncTimer();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _autoUpdateDueSubscriptions();
+      if (_state.settings.checkUpdateOnStart) _checkUpdate(silent: true);
+    });
     if (widget.storage.recoveredFromLegacy) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
@@ -155,6 +167,61 @@ class _HomePageState extends State<HomePage> {
         if (n.coreNode != null) n.coreNode!,
     ];
     unawaited(_saveWithFeedback());
+  }
+
+  /// 给节点列表套自定义名（改名覆盖层，订阅刷新后也命中）。
+  List<NodeItem> _withDisplayNames(List<NodeItem> items) => [
+        for (final item in items)
+          item.coreNode == null
+              ? item
+              : item.withName(_state.displayName(item.coreNode!)),
+      ];
+
+  void _refreshDisplayNames() {
+    _nodes = _withDisplayNames(_nodes);
+  }
+
+  /// 到期订阅自动更新（设置了间隔且到期才拉，失败静默下次再试）。
+  Future<void> _autoUpdateDueSubscriptions() async {
+    for (final sub in _state.subscriptions) {
+      if (!sub.dueForUpdate || !mounted) continue;
+      try {
+        await _refreshSubscription(sub.url, silent: true);
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _checkUpdate({bool silent = false}) async {
+    final result = await _bridge.checkUpdate('0.4.0');
+    if (!mounted) return;
+    if (result == null) {
+      if (!silent) _showMessage('已是最新版（或检查更新失败，网络不通时稍后再试）');
+      return;
+    }
+    final (version, url) = result;
+    showDialog<void>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('有新版本'),
+        content: SelectableText('cnm13 v$version 已发布。\n下载：$url'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('稍后'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: url));
+              if (mounted) {
+                Navigator.of(context).pop();
+                _showMessage('下载链接已复制，粘贴到浏览器打开');
+              }
+            },
+            child: const Text('复制下载链接'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _saveWithFeedback() async {
@@ -242,6 +309,7 @@ class _HomePageState extends State<HomePage> {
         activeGroupId: _state.activeGroupId,
         chain: _state.chain,
         customRules: _state.customRules,
+        settings: _state.settings,
       );
 
   /// 当前连接的展示名：链式开启显示两跳路径，自动组显示组名，
@@ -368,6 +436,19 @@ class _HomePageState extends State<HomePage> {
       }
       _prevTraffic = t;
       _prevTrafficAt = now;
+      // 累计流量记账（总量+单节点，跨重启累计；每采样差值入账，
+      // 持久化走普通保存队列，不每 2 秒强刷时靠退出兜底保存）。
+      if (prev != null) {
+        final upDelta = t.upTotal - prev.upTotal;
+        final downDelta = t.downTotal - prev.downTotal;
+        if (upDelta > 0 || downDelta > 0) {
+          _state.addTraffic(
+            upDelta < 0 ? 0 : upDelta,
+            downDelta < 0 ? 0 : downDelta,
+            node: _nodes.isEmpty ? null : _selectedNode.coreNode,
+          );
+        }
+      }
       final since = _connectedSince;
       _live.value = _LiveStats(
         duration: since == null ? _live.value.duration : now.difference(since),
@@ -462,15 +543,19 @@ class _HomePageState extends State<HomePage> {
         if (isSubscription) {
           // 只替换该订阅来源的旧节点，手动添加的节点保留。
           final url = text.trim();
-          _nodes = [..._nodes.where((n) => n.coreNode?.group != url), ...nodes];
-          if (!_state.subscriptionUrls.contains(url)) {
-            _state.subscriptionUrls.add(url);
+          _nodes = _withDisplayNames(
+              [..._nodes.where((n) => n.coreNode?.group != url), ...nodes]);
+          var sub = _state.subscriptionByUrl(url);
+          if (sub == null) {
+            sub = core.SubscriptionInfo(url: url);
+            _state.subscriptions.add(sub);
           }
+          sub.lastUpdatedMs = DateTime.now().millisecondsSinceEpoch;
           final idx = _nodes.indexWhere((n) => n.coreNode?.group == url);
           _selectedNodeIndex = idx < 0 ? 0 : idx;
         } else {
           if (_nodes.isEmpty) _selectedNodeIndex = 0;
-          _nodes = [..._nodes, ...nodes];
+          _nodes = _withDisplayNames([..._nodes, ...nodes]);
         }
       });
       _syncSelectionToState();
@@ -498,7 +583,7 @@ class _HomePageState extends State<HomePage> {
       final nodes = await _bridge.importSubscription(text);
       if (!mounted) return;
       setState(() {
-        _nodes = [..._nodes, ...nodes];
+        _nodes = _withDisplayNames([..._nodes, ...nodes]);
         if (_nodes.length == nodes.length) _selectedNodeIndex = 0;
       });
       _syncSelectionToState();
@@ -630,7 +715,7 @@ class _HomePageState extends State<HomePage> {
             Padding(
               padding: const EdgeInsets.all(16),
               child: Text(
-                '核心 sing-box（GPL-3.0）\ncnm13 v0.3.2\n主题：默认亮色，可切换',
+                '核心 sing-box（GPL-3.0）\ncnm13 v0.4.0\n主题：默认亮色，可切换',
                 style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
               ),
             ),
@@ -667,6 +752,7 @@ class _HomePageState extends State<HomePage> {
       _Section.groups => _buildGroupsPage(context),
       _Section.chain => _buildChainPage(context),
       _Section.rules => _buildRulesPage(context),
+      _Section.logs => _buildLogsPage(context),
       _Section.perks => const _PlaceholderPage(
           title: '薅羊毛',
           message: '暂无数据。\n优惠信息见 weiruan.org 薅羊毛专栏。',
@@ -807,7 +893,7 @@ class _HomePageState extends State<HomePage> {
                   Text(
                     _connected
                         ? '${_selectedNode.protocol} · 连接时长 ${_durationText(live.duration)}'
-                            ' · 本地代理 127.0.0.1:2080'
+                            ' · 本地代理 127.0.0.1:${_state.settings.mixedPort}'
                             '${_bridge.connectionStatus == null ? '' : '\n${_bridge.connectionStatus}'}'
                         : _nodes.isEmpty
                             ? '先导入订阅或添加节点'
@@ -955,37 +1041,236 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  /// 当前展示的节点（搜索过滤+排序后），保留与 _nodes 的索引映射。
+  List<(int, NodeItem)> get _visibleNodes {
+    final coreNodes = _coreNodes;
+    final filtered = core.filterNodes(coreNodes, _nodeQuery,
+        displayName: _state.displayName);
+    var sorted = core.sortNodes(filtered, _state.settings.nodeSort,
+        displayName: _state.displayName);
+    // 收藏置顶（保持组内原排序）。
+    sorted = [
+      ...sorted.where((n) => n.favorite),
+      ...sorted.where((n) => !n.favorite),
+    ];
+    return [
+      for (final n in sorted)
+        (
+          _nodes.indexWhere((item) => item.coreNode?.id == n.id),
+          _nodes.firstWhere((item) => item.coreNode?.id == n.id),
+        ),
+    ];
+  }
+
   Widget _buildNodeHeader(BuildContext context) {
-    return Wrap(
-      spacing: 10,
-      runSpacing: 10,
-      crossAxisAlignment: WrapCrossAlignment.center,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          _nodes.isEmpty ? '节点 · 暂无' : '节点 · 共 ${_nodes.length} 个',
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              _nodes.isEmpty ? '节点 · 暂无' : '节点 · 共 ${_nodes.length} 个',
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            ),
+            OutlinedButton(
+              onPressed: _nodes.isEmpty ? null : _testAllLatency,
+              child: const Text('测全部延迟'),
+            ),
+            OutlinedButton(
+              onPressed: _importSubscription,
+              child: const Text('导入订阅'),
+            ),
+            OutlinedButton(
+              onPressed: _importFromClipboard,
+              child: const Text('剪贴板导入'),
+            ),
+            FilledButton(onPressed: _addNode, child: const Text('+ 添加节点')),
+            OutlinedButton(
+              onPressed: _addNodeManually,
+              child: const Text('手动填写'),
+            ),
+          ],
         ),
-        OutlinedButton(
-          onPressed: _nodes.isEmpty
-              ? null
-              : () async {
-                  _showMessage('正在测全部节点延迟…');
-                  final updated = await _bridge.testAllLatency(_nodes);
-                  if (mounted) {
-                    _adoptLatency(updated);
-                    _persist();
-                    _showMessage('延迟测试完成');
-                  }
+        if (_nodes.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              SizedBox(
+                width: 240,
+                child: TextField(
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    prefixIcon: Icon(Icons.search, size: 18),
+                    hintText: '搜索节点名/协议/地址',
+                    border: OutlineInputBorder(),
+                  ),
+                  onChanged: (v) => setState(() => _nodeQuery = v),
+                ),
+              ),
+              DropdownButton<core.NodeSortMode>(
+                value: _state.settings.nodeSort,
+                items: const [
+                  DropdownMenuItem(
+                      value: core.NodeSortMode.defaultOrder,
+                      child: Text('默认排序')),
+                  DropdownMenuItem(
+                      value: core.NodeSortMode.latency, child: Text('按延迟')),
+                  DropdownMenuItem(
+                      value: core.NodeSortMode.name, child: Text('按名称')),
+                  DropdownMenuItem(
+                      value: core.NodeSortMode.protocol, child: Text('按协议')),
+                ],
+                onChanged: (v) {
+                  if (v == null) return;
+                  setState(() => _state.settings.nodeSort = v);
+                  _persist();
                 },
-          child: const Text('测全部延迟'),
-        ),
-        OutlinedButton(
-          onPressed: _importSubscription,
-          child: const Text('导入订阅'),
-        ),
-        FilledButton(onPressed: _addNode, child: const Text('+ 添加节点')),
+              ),
+              OutlinedButton(
+                onPressed: () => setState(() => _multiSelect = !_multiSelect),
+                child: Text(_multiSelect ? '退出多选' : '多选'),
+              ),
+              if (_multiSelect) ...[
+                OutlinedButton(
+                  onPressed:
+                      _checkedNodeIds.isEmpty ? null : _deleteCheckedNodes,
+                  child: Text('删除选中 (${_checkedNodeIds.length})'),
+                ),
+                OutlinedButton(
+                  onPressed: _checkedNodeIds.isEmpty
+                      ? null
+                      : () => _exportNodes(onlyChecked: true),
+                  child: const Text('导出选中'),
+                ),
+              ],
+              OutlinedButton(
+                onPressed: _dedupeNodes,
+                child: const Text('去重'),
+              ),
+              OutlinedButton(
+                onPressed: () => _exportNodes(onlyChecked: false),
+                child: const Text('导出全部链接'),
+              ),
+            ],
+          ),
+        ],
       ],
     );
+  }
+
+  Future<void> _testAllLatency() async {
+    _showMessage('正在测全部节点延迟…');
+    final updated = await _bridge.testAllLatency(_nodes);
+    if (mounted) {
+      _adoptLatency(_withDisplayNames(updated));
+      _persist();
+      _showMessage('延迟测试完成');
+    }
+  }
+
+  /// 剪贴板导入：读剪贴板文本走智能识别（订阅/节点链接/批量）。
+  Future<void> _importFromClipboard() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text?.trim() ?? '';
+    if (text.isEmpty) {
+      _showMessage('剪贴板是空的，先复制订阅或节点链接');
+      return;
+    }
+    if (core.classifyImportInput(text) == core.ImportKind.unknown) {
+      _showMessage('剪贴板内容识别不了。${core.supportedImportFormats}');
+      return;
+    }
+    await _importText(text);
+  }
+
+  Future<void> _importText(String text) async {
+    final isSubscription =
+        core.classifyImportInput(text) == core.ImportKind.subscriptionUrl;
+    setState(() => _busy = true);
+    try {
+      final nodes = await _bridge.importSubscription(text);
+      if (!mounted) return;
+      setState(() {
+        if (isSubscription) {
+          final url = text.trim();
+          _nodes = _withDisplayNames(
+              [..._nodes.where((n) => n.coreNode?.group != url), ...nodes]);
+          var sub = _state.subscriptionByUrl(url);
+          if (sub == null) {
+            sub = core.SubscriptionInfo(url: url);
+            _state.subscriptions.add(sub);
+          }
+          sub.lastUpdatedMs = DateTime.now().millisecondsSinceEpoch;
+          final idx = _nodes.indexWhere((n) => n.coreNode?.group == url);
+          _selectedNodeIndex = idx < 0 ? 0 : idx;
+        } else {
+          if (_nodes.isEmpty) _selectedNodeIndex = 0;
+          _nodes = _withDisplayNames([..._nodes, ...nodes]);
+        }
+      });
+      _syncSelectionToState();
+      _persist();
+      _showMessage(isSubscription
+          ? '订阅导入成功，共 ${nodes.length} 个节点'
+          : '已添加 ${nodes.length} 个节点');
+    } catch (e) {
+      if (mounted) _showError(e);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _dedupeNodes() {
+    final (kept, removed) = core.dedupeNodes(_coreNodes);
+    if (removed == 0) {
+      _showMessage('没有重复节点');
+      return;
+    }
+    final keptIds = kept.map((n) => n.id).toSet();
+    setState(() {
+      _nodes = _nodes.where((n) => keptIds.contains(n.coreNode?.id)).toList();
+    });
+    _cleanupNodeRefs();
+    _syncSelectionToState();
+    _applyChange('已去重，删除 $removed 个重复节点');
+  }
+
+  Future<void> _exportNodes({required bool onlyChecked}) async {
+    final targets = onlyChecked
+        ? _coreNodes.where((n) => _checkedNodeIds.contains(n.id)).toList()
+        : _coreNodes;
+    final (text, skipped) =
+        core.exportShareLinks(targets, displayName: _state.displayName);
+    if (text.isEmpty) {
+      _showMessage('没有可导出的节点链接');
+      return;
+    }
+    await Clipboard.setData(ClipboardData(text: text));
+    _showMessage(
+        '已复制 ${targets.length - skipped} 条节点链接到剪贴板${skipped > 0 ? '（$skipped 个 WireGuard 无分享链接格式已跳过）' : ''}');
+  }
+
+  Future<void> _deleteCheckedNodes() async {
+    final count = _checkedNodeIds.length;
+    for (final n in _coreNodes) {
+      if (_checkedNodeIds.contains(n.id)) _state.pruneCustomNameFor(n);
+    }
+    setState(() {
+      _nodes = _nodes
+          .where((n) => !_checkedNodeIds.contains(n.coreNode?.id))
+          .toList();
+      _checkedNodeIds.clear();
+      _multiSelect = false;
+    });
+    final note = _cleanupNodeRefs();
+    _syncSelectionToState();
+    await _applyChange('已批量删除 $count 个节点${note ?? ''}');
   }
 
   Widget _buildNodeList(BuildContext context) {
@@ -1028,6 +1313,11 @@ class _HomePageState extends State<HomePage> {
                     icon: const Icon(Icons.add_link),
                     label: const Text('添加节点链接'),
                   ),
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : _importFromClipboard,
+                    icon: const Icon(Icons.content_paste),
+                    label: const Text('剪贴板导入'),
+                  ),
                 ],
               ),
             ],
@@ -1035,13 +1325,22 @@ class _HomePageState extends State<HomePage> {
         ),
       );
     }
+    final visible = _visibleNodes;
+    if (visible.isEmpty) {
+      return const Card(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text('没有匹配的节点，换个搜索词试试。'),
+        ),
+      );
+    }
     return Card(
       clipBehavior: Clip.antiAlias,
       child: Column(
         children: [
-          for (var i = 0; i < _nodes.length; i++) ...[
+          for (var i = 0; i < visible.length; i++) ...[
             if (i > 0) const Divider(height: 1),
-            _buildNodeTile(context, i, scheme),
+            _buildNodeTile(context, visible[i].$1, scheme),
           ],
         ],
       ),
@@ -1052,23 +1351,39 @@ class _HomePageState extends State<HomePage> {
     final node = _nodes[index];
     final selected = index == _selectedNodeIndex;
     final latency = node.latencyMs;
+    final coreNode = node.coreNode;
+    final checked = coreNode != null && _checkedNodeIds.contains(coreNode.id);
     return Material(
       color: selected
           ? scheme.primary.withValues(alpha: 0.07)
           : Colors.transparent,
       child: InkWell(
-        onTap: () => _selectNode(index),
+        onTap: () => _multiSelect && coreNode != null
+            ? setState(() => checked
+                ? _checkedNodeIds.remove(coreNode.id)
+                : _checkedNodeIds.add(coreNode.id))
+            : _selectNode(index),
+        onLongPress: () => _renameNode(index),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
           child: Row(
             children: [
+              if (_multiSelect)
+                Checkbox(
+                  value: checked,
+                  onChanged: coreNode == null
+                      ? null
+                      : (v) => setState(() => v == true
+                          ? _checkedNodeIds.add(coreNode.id)
+                          : _checkedNodeIds.remove(coreNode.id)),
+                ),
               Expanded(
                 flex: 4,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      node.name,
+                      '${coreNode?.favorite == true ? '★ ' : ''}${node.name}',
                       style: TextStyle(
                         fontWeight:
                             selected ? FontWeight.w700 : FontWeight.w400,
@@ -1076,7 +1391,8 @@ class _HomePageState extends State<HomePage> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '${node.protocol} · ${node.address}',
+                      '${node.protocol} · ${node.address}'
+                      '${coreNode?.group != null ? ' · 订阅' : ''}',
                       style: TextStyle(
                         fontSize: 12,
                         color: scheme.onSurfaceVariant,
@@ -1127,9 +1443,26 @@ class _HomePageState extends State<HomePage> {
                 ),
               ),
               IconButton(
-                icon: const Icon(Icons.delete_outline, size: 20),
-                tooltip: '删除节点',
-                onPressed: () => _deleteNode(index),
+                icon: const Icon(Icons.edit_outlined, size: 20),
+                tooltip: '改名',
+                onPressed: () => _renameNode(index),
+              ),
+              PopupMenuButton<String>(
+                tooltip: '节点操作',
+                onSelected: (action) => _nodeAction(action, index),
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'rename', child: Text('改名')),
+                  PopupMenuItem(value: 'select', child: Text('设为当前')),
+                  PopupMenuItem(value: 'latency', child: Text('测延迟')),
+                  PopupMenuItem(
+                      value: 'realLatency', child: Text('真连接延迟（需已连接）')),
+                  PopupMenuItem(value: 'copy', child: Text('复制分享链接')),
+                  PopupMenuItem(value: 'qr', child: Text('二维码分享')),
+                  PopupMenuItem(value: 'edit', child: Text('编辑链接')),
+                  PopupMenuItem(value: 'editFields', child: Text('编辑字段')),
+                  PopupMenuItem(value: 'favorite', child: Text('收藏/取消收藏')),
+                  PopupMenuItem(value: 'delete', child: Text('删除节点')),
+                ],
               ),
             ],
           ),
@@ -1138,13 +1471,216 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  Future<void> _nodeAction(String action, int index) async {
+    switch (action) {
+      case 'rename':
+        await _renameNode(index);
+      case 'select':
+        _selectNode(index);
+        _showMessage('已设为当前节点：${_nodes[index].name}');
+      case 'latency':
+        _showMessage('正在测 ${_nodes[index].name} 延迟…');
+        final updated = await _bridge.testAllLatency([_nodes[index]]);
+        if (!mounted) return;
+        final ms = updated.single.latencyMs;
+        setState(() {
+          _nodes[index] = _withDisplayNames(updated).single;
+          _nodes[index].coreNode?.latencyMs = ms;
+        });
+        _persist();
+        _showMessage(ms == null
+            ? '${_nodes[index].name} 测不通（TCP 连不上服务器端口）'
+            : '${_nodes[index].name} 延迟 $ms ms');
+      case 'realLatency':
+        if (!_connected) {
+          _showMessage('真连接延迟要在已连接时测（经核心探测），先连接再测');
+          return;
+        }
+        _showMessage('正在测真连接延迟…');
+        final ms = await _bridge.testRealLatency(_nodes[index]);
+        if (mounted) {
+          _showMessage(ms == null
+              ? '真连接延迟测不到，节点可能不通'
+              : '${_nodes[index].name} 真连接延迟 $ms ms');
+        }
+      case 'copy':
+        await _copyNodeLink(index);
+      case 'qr':
+        await _showNodeQr(index);
+      case 'edit':
+        await _editNodeLink(index);
+      case 'editFields':
+        await _editNodeFields(index);
+      case 'favorite':
+        final n = _nodes[index].coreNode;
+        if (n != null) {
+          n.favorite = !n.favorite;
+          setState(() {});
+          _persist();
+          _showMessage(n.favorite ? '已收藏 ${_nodes[index].name}' : '已取消收藏');
+        }
+      case 'delete':
+        await _deleteNode(index);
+    }
+  }
+
+  Future<void> _copyNodeLink(int index) async {
+    final node = _nodes[index].coreNode;
+    final link = node?.toShareLink(displayName: _nodes[index].name);
+    if (link == null) {
+      _showMessage('这个协议没有通用分享链接格式（如 WireGuard），复制不了');
+      return;
+    }
+    await Clipboard.setData(ClipboardData(text: link));
+    _showMessage('已复制 ${_nodes[index].name} 的分享链接');
+  }
+
+  Future<void> _showNodeQr(int index) async {
+    final node = _nodes[index].coreNode;
+    final link = node?.toShareLink(displayName: _nodes[index].name);
+    if (link == null) {
+      _showMessage('这个协议没有通用分享链接格式，生成不了二维码');
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Text(_nodes[index].name),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            QrImageView(data: link, size: 240),
+            const SizedBox(height: 10),
+            const Text('用手机客户端扫码导入', style: TextStyle(fontSize: 12)),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 节点改名（手动/订阅都行）：写自定义名覆盖层立即落盘，
+  /// 订阅刷新不覆盖；取消不改数据；空名不允许；重名允许并提示。
+  Future<void> _renameNode(int index) async {
+    if (index < 0 || index >= _nodes.length) return;
+    final item = _nodes[index];
+    final node = item.coreNode;
+    if (node == null) return;
+    final result = await showDialog<String>(
+      context: context,
+      builder: (_) => _RenameNodeDialog(
+        currentName: item.name,
+        originalName: node.name,
+        hasCustomName: _state.hasCustomName(node),
+      ),
+    );
+    if (result == null || !mounted) return; // 取消：不改数据
+    if (!_state.renameNode(node, result)) {
+      _showMessage('名字不能为空');
+      return;
+    }
+    setState(_refreshDisplayNames);
+    _persist();
+    final duplicate = _nodes.where((n) => n.name == result.trim()).length > 1;
+    _showMessage(
+        '已改名为「${result.trim()}」，重启和订阅刷新都保留${duplicate ? '（与另一节点重名，靠地址区分）' : ''}');
+  }
+
+  /// 编辑节点链接：预填当前分享链接，改后重新解析替换原节点，
+  /// 保留 id（选中/策略组/链式引用不断）与自定义名，改为手动节点
+  /// （不再被订阅刷新覆盖）。
+  Future<void> _editNodeLink(int index) async {
+    final item = _nodes[index];
+    final node = item.coreNode;
+    if (node == null) return;
+    final current = node.toShareLink(displayName: item.name) ?? '';
+    final text = await showDialog<String>(
+      context: context,
+      builder: (_) => _EditNodeLinkDialog(initial: current),
+    );
+    if (text == null || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final parsed = await _bridge.importSubscription(text);
+      if (!mounted) return;
+      if (parsed.length != 1 || parsed.single.coreNode == null) {
+        _showMessage('编辑链接一次只能放一个节点，解析到 ${parsed.length} 个');
+        return;
+      }
+      final replacement = parsed.single.coreNode!;
+      final oldKey = node.stableKey;
+      final custom = _state.customNodeNames.remove(oldKey);
+      replacement.id = node.id;
+      replacement.group = null;
+      if (custom != null) {
+        _state.customNodeNames[replacement.stableKey] = custom;
+      }
+      setState(() {
+        _nodes[index] = NodeItem.fromCore(replacement,
+            displayName: _state.displayName(replacement));
+      });
+      _syncSelectionToState();
+      await _applyChange('节点链接已更新：${_nodes[index].name}');
+    } catch (e) {
+      if (mounted) _showError(e);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _addNodeManually() async {
+    final node = await showDialog<core.ProxyNode>(
+      context: context,
+      builder: (_) => const _NodeEditorDialog(),
+    );
+    if (node == null || !mounted) return;
+    setState(() {
+      _nodes = _withDisplayNames([..._nodes, NodeItem.fromCore(node)]);
+      if (_nodes.length == 1) _selectedNodeIndex = 0;
+    });
+    _syncSelectionToState();
+    _persist();
+    _showMessage('已添加节点 ${node.name}');
+  }
+
+  Future<void> _editNodeFields(int index) async {
+    final item = _nodes[index];
+    final node = item.coreNode;
+    if (node == null) return;
+    final edited = await showDialog<core.ProxyNode>(
+      context: context,
+      builder: (_) => _NodeEditorDialog(existing: node),
+    );
+    if (edited == null || !mounted) return;
+    final custom = _state.customNodeNames.remove(node.stableKey);
+    edited.id = node.id;
+    edited.group = null;
+    edited.favorite = node.favorite;
+    if (custom != null) {
+      _state.customNodeNames[edited.stableKey] = custom;
+    }
+    setState(() {
+      _nodes[index] =
+          NodeItem.fromCore(edited, displayName: _state.displayName(edited));
+    });
+    _syncSelectionToState();
+    await _applyChange('节点已更新：${_nodes[index].name}');
+  }
+
   Future<void> _deleteNode(int index) async {
     if (index < 0 || index >= _nodes.length) return;
     final name = _nodes[index].name;
+    final removed = _nodes[index].coreNode;
     setState(() {
       _nodes = [..._nodes]..removeAt(index);
       if (index < _selectedNodeIndex) _selectedNodeIndex--;
     });
+    if (removed != null) _state.pruneCustomNameFor(removed);
     final note = _cleanupNodeRefs();
     _syncSelectionToState();
     await _applyChange('已删除节点 $name${note ?? ''}');
@@ -1163,13 +1699,14 @@ class _HomePageState extends State<HomePage> {
               spacing: 8,
               runSpacing: 8,
               children: [
-                for (final url in _state.subscriptionUrls)
+                for (final sub in _state.subscriptions)
                   InputChip(
                     label: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 320),
-                      child: Text(url, overflow: TextOverflow.ellipsis),
+                      child: Text(sub.displayName,
+                          overflow: TextOverflow.ellipsis),
                     ),
-                    onDeleted: () => _deleteSubscription(url),
+                    onDeleted: () => _deleteSubscription(sub.url),
                   ),
               ],
             ),
@@ -1186,6 +1723,7 @@ class _HomePageState extends State<HomePage> {
       (_Section.chain, '链式代理'),
       (_Section.rules, '分流规则'),
       (_Section.subscriptions, '订阅'),
+      (_Section.logs, '日志'),
       (_Section.settings, '设置'),
     ];
     return Card(
@@ -1224,7 +1762,7 @@ class _HomePageState extends State<HomePage> {
       _buildNodeList(context),
       const SizedBox(height: 10),
       Text(
-        '点节点设为手动选择；删除节点会同步清理策略组/链式引用。'
+        '点节点设为当前；铅笔图标/长按改名（订阅刷新不覆盖）；⋮ 菜单有测延迟/复制链接/二维码/编辑/删除。'
         '节点与订阅保存在本地，重启自动恢复。',
         style: TextStyle(
           fontSize: 12,
@@ -1235,7 +1773,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _buildSubscriptionsPage(BuildContext context) {
-    final urls = _state.subscriptionUrls;
+    final subs = _state.subscriptions;
     return _pageShell(context, '订阅', [
       Wrap(
         spacing: 10,
@@ -1243,22 +1781,26 @@ class _HomePageState extends State<HomePage> {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text(
-            urls.isEmpty ? '暂无订阅' : '共 ${urls.length} 个订阅',
+            subs.isEmpty ? '暂无订阅' : '共 ${subs.length} 个订阅',
             style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
           ),
           FilledButton(
             onPressed: _busy ? null : _importSubscription,
             child: const Text('导入订阅'),
           ),
+          OutlinedButton(
+            onPressed: _busy || subs.isEmpty ? null : _refreshAllSubscriptions,
+            child: const Text('全部更新'),
+          ),
         ],
       ),
       const SizedBox(height: 12),
-      if (urls.isEmpty)
+      if (subs.isEmpty)
         const Card(
           child: Padding(
             padding: EdgeInsets.all(24),
             child: Text(
-              '还没有订阅。导入你自己的订阅链接后，节点会保存在本地，重启自动恢复；刷新订阅只替换该订阅的节点，手动添加的节点不受影响。',
+              '还没有订阅。导入你自己的订阅链接后，节点会保存在本地，重启自动恢复；刷新订阅只替换该订阅的节点，手动添加的节点和节点改名都不受影响。',
             ),
           ),
         )
@@ -1267,26 +1809,39 @@ class _HomePageState extends State<HomePage> {
           clipBehavior: Clip.antiAlias,
           child: Column(
             children: [
-              for (var i = 0; i < urls.length; i++) ...[
+              for (var i = 0; i < subs.length; i++) ...[
                 if (i > 0) const Divider(height: 1),
                 ListTile(
-                  title: Text(urls[i], overflow: TextOverflow.ellipsis),
+                  title: Text(subs[i].displayName,
+                      overflow: TextOverflow.ellipsis),
                   subtitle: Text(
-                    '节点 ${_nodes.where((n) => n.coreNode?.group == urls[i]).length} 个',
+                    '节点 ${_nodes.where((n) => n.coreNode?.group == subs[i].url).length} 个'
+                    '${subs[i].group.isNotEmpty ? ' · 分组 ${subs[i].group}' : ''}'
+                    '${subs[i].autoUpdateHours > 0 ? ' · 每 ${subs[i].autoUpdateHours} 小时自动更新' : ''}'
+                    '\n${subs[i].url}'
+                    '${subs[i].lastUpdatedMs == null ? '' : '\n上次更新 ${DateTime.fromMillisecondsSinceEpoch(subs[i].lastUpdatedMs!).toString().substring(0, 16)}'}',
+                    overflow: TextOverflow.ellipsis,
+                    maxLines: 3,
                   ),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       IconButton(
                         icon: const Icon(Icons.refresh),
-                        tooltip: '刷新订阅',
-                        onPressed:
-                            _busy ? null : () => _refreshSubscription(urls[i]),
+                        tooltip: '更新订阅',
+                        onPressed: _busy
+                            ? null
+                            : () => _refreshSubscription(subs[i].url),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.edit_outlined),
+                        tooltip: '编辑备注/自动更新',
+                        onPressed: () => _editSubscription(subs[i]),
                       ),
                       IconButton(
                         icon: const Icon(Icons.delete_outline),
                         tooltip: '删除订阅及其节点',
-                        onPressed: () => _deleteSubscription(urls[i]),
+                        onPressed: () => _deleteSubscription(subs[i].url),
                       ),
                     ],
                   ),
@@ -1298,28 +1853,60 @@ class _HomePageState extends State<HomePage> {
     ]);
   }
 
-  Future<void> _refreshSubscription(String url) async {
-    if (_busy) return;
+  Future<void> _refreshAllSubscriptions() async {
+    for (final sub in [..._state.subscriptions]) {
+      if (!mounted) return;
+      await _refreshSubscription(sub.url, silent: true);
+    }
+    if (mounted) _showMessage('全部订阅已更新');
+  }
+
+  Future<void> _editSubscription(core.SubscriptionInfo sub) async {
+    final result = await showDialog<core.SubscriptionInfo>(
+      context: context,
+      builder: (_) => _EditSubscriptionDialog(sub: sub),
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      sub.remark = result.remark;
+      sub.group = result.group;
+      sub.autoUpdateHours = result.autoUpdateHours;
+    });
+    _persist();
+    _showMessage('订阅设置已保存');
+  }
+
+  Future<void> _refreshSubscription(String url, {bool silent = false}) async {
+    if (_busy && !silent) return;
     setState(() => _busy = true);
     try {
       final nodes = await _bridge.importSubscription(url);
       if (!mounted) return;
       setState(() {
-        _nodes = [..._nodes.where((n) => n.coreNode?.group != url), ...nodes];
+        _nodes = _withDisplayNames(
+            [..._nodes.where((n) => n.coreNode?.group != url), ...nodes]);
       });
+      final sub = _state.subscriptionByUrl(url);
+      if (sub != null) {
+        sub.lastUpdatedMs = DateTime.now().millisecondsSinceEpoch;
+      }
       final note = _cleanupNodeRefs();
       _syncSelectionToState();
-      await _applyChange('订阅已刷新，共 ${nodes.length} 个节点${note ?? ''}');
+      await _applyChange('订阅已更新，共 ${nodes.length} 个节点（改名保留）${note ?? ''}');
     } catch (e) {
-      if (mounted) _showError(e);
+      if (mounted && !silent) _showError(e);
+      if (silent) rethrow;
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _deleteSubscription(String url) async {
+    for (final n in _coreNodes.where((n) => n.group == url)) {
+      _state.pruneCustomNameFor(n);
+    }
     setState(() {
-      _state.subscriptionUrls.remove(url);
+      _state.subscriptions.removeWhere((s) => s.url == url);
       _nodes = _nodes.where((n) => n.coreNode?.group != url).toList();
     });
     final note = _cleanupNodeRefs();
@@ -1404,9 +1991,21 @@ class _HomePageState extends State<HomePage> {
             Text(
               isAuto
                   ? '成员 ${members.length} 个节点 · 核心每 ${group.intervalSeconds ~/ 60} 分钟测速选优'
-                      '${fastest == null ? ' · 尚未测延迟' : ' · 当前最快 ${fastest.name} ${fastest.latencyMs} ms'}'
+                      '${fastest == null ? ' · 尚未测延迟' : ' · 当前最快 ${_state.displayName(fastest)} ${fastest.latencyMs} ms'}'
                   : '成员 ${members.length} 个节点 · 当前选中 ${_nodeNameById(group.selectedNodeId) ?? '未选'}',
               style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                onPressed:
+                    _nodes.isEmpty ? null : () => _editGroupMembers(group),
+                icon: const Icon(Icons.group_outlined, size: 18),
+                label: Text(group.nodeIds.isEmpty
+                    ? '成员：全部节点（点此限定）'
+                    : '成员：已限定 ${group.nodeIds.length} 个（点此编辑）'),
+              ),
             ),
             const SizedBox(height: 10),
             if (isAuto)
@@ -1456,6 +2055,61 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  Future<void> _editGroupMembers(core.StrategyGroup group) async {
+    final selected = <String>{
+      if (group.nodeIds.isEmpty)
+        ..._coreNodes.map((n) => n.id)
+      else
+        ...group.nodeIds,
+    };
+    final result = await showDialog<Set<String>>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setLocal) => AlertDialog(
+          title: Text('${group.name} · 成员'),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('全选 = 全部节点（新导入自动进组）；取消勾选则限定成员。',
+                      style: TextStyle(fontSize: 12)),
+                  for (final item in _nodes)
+                    if (item.coreNode != null)
+                      CheckboxListTile(
+                        dense: true,
+                        title: Text(item.name),
+                        subtitle: Text('${item.protocol} · ${item.address}'),
+                        value: selected.contains(item.coreNode!.id),
+                        onChanged: (v) => setLocal(() => v == true
+                            ? selected.add(item.coreNode!.id)
+                            : selected.remove(item.coreNode!.id)),
+                      ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(selected),
+              child: const Text('保存'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      group.nodeIds = result.length >= _coreNodes.length ? [] : result.toList();
+    });
+    await _applyChange('「${group.name}」成员已更新');
+  }
+
   /// 触发自动选择：真实测全部节点延迟，选最快并切到自动组。
   Future<void> _autoSelect() async {
     if (_busy || _nodes.isEmpty) return;
@@ -1475,7 +2129,8 @@ class _HomePageState extends State<HomePage> {
       final idx = _nodes.indexWhere((n) => n.coreNode?.id == fastest.id);
       _state.activeGroupId = auto.id;
       if (idx >= 0) _selectNode(idx);
-      await _applyChange('自动选择：最快 ${fastest.name} ${fastest.latencyMs} ms');
+      await _applyChange(
+          '自动选择：最快 ${_state.displayName(fastest)} ${fastest.latencyMs} ms');
     } catch (e) {
       if (mounted) _showError(e);
     } finally {
@@ -1611,13 +2266,31 @@ class _HomePageState extends State<HomePage> {
         style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
       ),
       const SizedBox(height: 12),
-      Align(
-        alignment: Alignment.centerLeft,
-        child: FilledButton.icon(
-          onPressed: _addRule,
-          icon: const Icon(Icons.add, size: 18),
-          label: const Text('添加规则'),
-        ),
+      Wrap(
+        spacing: 10,
+        runSpacing: 10,
+        children: [
+          FilledButton.icon(
+            onPressed: _addRule,
+            icon: const Icon(Icons.add, size: 18),
+            label: const Text('添加规则'),
+          ),
+          OutlinedButton(
+            onPressed: () => _addRulePreset(core.RuleMatchType.domainSuffix,
+                'google.com', core.RuleAction.proxy),
+            child: const Text('预设：Google 走代理'),
+          ),
+          OutlinedButton(
+            onPressed: () => _addRulePreset(
+                core.RuleMatchType.domainKeyword, 'ads', core.RuleAction.block),
+            child: const Text('预设：拦截 ads 域名'),
+          ),
+          OutlinedButton(
+            onPressed: () => _addRulePreset(core.RuleMatchType.ipCidr,
+                '192.168.0.0/16', core.RuleAction.direct),
+            child: const Text('预设：局域网直连'),
+          ),
+        ],
       ),
       const SizedBox(height: 12),
       if (rules.isEmpty)
@@ -1649,14 +2322,45 @@ class _HomePageState extends State<HomePage> {
                     '${_ruleTypeLabel(rules[i].matchType)}：${rules[i].value}',
                   ),
                   subtitle: Text('动作：${rules[i].action.label}'),
-                  trailing: IconButton(
-                    icon: const Icon(Icons.delete_outline),
-                    tooltip: '删除规则',
-                    onPressed: () async {
-                      final removed = rules[i];
-                      setState(() => rules.removeAt(i));
-                      await _applyChange('已删除规则 ${removed.value}');
-                    },
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        icon: const Icon(Icons.arrow_upward, size: 18),
+                        tooltip: '上移（优先命中）',
+                        onPressed: i == 0
+                            ? null
+                            : () async {
+                                setState(() {
+                                  final r = rules.removeAt(i);
+                                  rules.insert(i - 1, r);
+                                });
+                                await _applyChange('规则顺序已调整');
+                              },
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.arrow_downward, size: 18),
+                        tooltip: '下移',
+                        onPressed: i == rules.length - 1
+                            ? null
+                            : () async {
+                                setState(() {
+                                  final r = rules.removeAt(i);
+                                  rules.insert(i + 1, r);
+                                });
+                                await _applyChange('规则顺序已调整');
+                              },
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.delete_outline),
+                        tooltip: '删除规则',
+                        onPressed: () async {
+                          final removed = rules[i];
+                          setState(() => rules.removeAt(i));
+                          await _applyChange('已删除规则 ${removed.value}');
+                        },
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -1664,6 +2368,22 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
     ]);
+  }
+
+  Future<void> _addRulePreset(
+      core.RuleMatchType type, String value, core.RuleAction action) async {
+    if (_state.customRules
+        .any((r) => r.matchType == type && r.value == value)) {
+      _showMessage('这条预设规则已经有了');
+      return;
+    }
+    setState(() => _state.customRules.add(core.CustomRule(
+          id: 'r${DateTime.now().microsecondsSinceEpoch}',
+          matchType: type,
+          value: value,
+          action: action,
+        )));
+    await _applyChange('已添加预设规则 $value → ${action.label}');
   }
 
   Future<void> _addRule() async {
@@ -1676,8 +2396,161 @@ class _HomePageState extends State<HomePage> {
     await _applyChange('已添加规则 ${rule.value} → ${rule.action.label}');
   }
 
+  Widget _buildLogsPage(BuildContext context) {
+    final logs = _bridge.logs;
+    return _pageShell(context, '日志', [
+      Wrap(
+        spacing: 10,
+        runSpacing: 10,
+        children: [
+          OutlinedButton(
+            onPressed: () => setState(() {}),
+            child: const Text('刷新'),
+          ),
+          OutlinedButton(
+            onPressed: logs.isEmpty
+                ? null
+                : () async {
+                    await Clipboard.setData(
+                        ClipboardData(text: logs.join('\n')));
+                    _showMessage('日志已复制');
+                  },
+            child: const Text('复制日志'),
+          ),
+          OutlinedButton(
+            onPressed: () {
+              _bridge.clearLogs();
+              setState(() {});
+            },
+            child: const Text('清空'),
+          ),
+          OutlinedButton(
+            onPressed: _showConfig,
+            child: const Text('查看核心配置'),
+          ),
+        ],
+      ),
+      const SizedBox(height: 12),
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: SelectableText(
+            logs.isEmpty
+                ? '暂无日志。连接后核心日志会显示在这里（级别可在设置里调，默认 warn 只记警告和错误）。'
+                : logs.join('\n'),
+            style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
+          ),
+        ),
+      ),
+    ]);
+  }
+
+  Future<void> _showConfig() async {
+    final config = _bridge.lastConfigJson;
+    if (config == null) {
+      _showMessage('还没生成过配置，先连接一次再看');
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('核心配置（sing-box JSON）'),
+        content: SizedBox(
+          width: 640,
+          child: SingleChildScrollView(
+            child: SelectableText(config,
+                style: const TextStyle(fontSize: 11, fontFamily: 'monospace')),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: config));
+              _showMessage('配置已复制');
+            },
+            child: const Text('复制/导出'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _runDiagnose() async {
+    _showMessage('正在诊断…');
+    final lines = await _bridge.diagnose(connected: _connected);
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('一键诊断'),
+        content: SelectableText(lines.join('\n')),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: lines.join('\n')));
+              _showMessage('诊断报告已复制');
+            },
+            child: const Text('复制报告'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _runSpeedTest() async {
+    if (!_connected) {
+      _showMessage('先连接节点再测速（测速走代理流量）');
+      return;
+    }
+    _showMessage('正在测速（经代理下载约 10MB）…');
+    try {
+      final mbps = await _bridge.speedTestMbps();
+      if (mounted) {
+        _showMessage(
+            '下载速度约 ${mbps.toStringAsFixed(1)} Mbps（${(mbps / 8).toStringAsFixed(1)} MB/s）');
+      }
+    } catch (e) {
+      if (mounted) _showError(e);
+    }
+  }
+
+  /// 设置变更统一落盘+同步 bridge；已连接时提示下次连接/立即重连。
+  Future<void> _saveSettings(String message, {bool reconnect = false}) async {
+    final error = _state.settings.validate();
+    if (error != null) {
+      _showMessage(error);
+      return;
+    }
+    _bridge.applySettings(_state.settings);
+    if (reconnect && _connected) {
+      await _applyChange(message);
+    } else {
+      _persist();
+      _showMessage(_connected ? '$message（下次连接生效）' : message);
+    }
+  }
+
   Widget _buildSettingsPage(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final settings = _state.settings;
+    Widget switchTile(String title, String subtitle, bool value,
+        ValueChanged<bool> onChanged) {
+      return SwitchListTile(
+        title: Text(title),
+        subtitle: Text(subtitle, style: const TextStyle(fontSize: 12)),
+        value: value,
+        onChanged: onChanged,
+      );
+    }
+
     return _pageShell(context, '设置', [
       Card(
         child: Padding(
@@ -1699,6 +2572,268 @@ class _HomePageState extends State<HomePage> {
       ),
       const SizedBox(height: 12),
       Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('入站与系统代理',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
+              ListTile(
+                title: const Text('混合代理端口'),
+                subtitle: Text('当前 ${settings.mixedPort}（HTTP/SOCKS 共用）'),
+                trailing: const Icon(Icons.edit_outlined),
+                onTap: () async {
+                  final v =
+                      await _editTextSetting('混合代理端口', '${settings.mixedPort}');
+                  final port = int.tryParse(v ?? '');
+                  if (port == null) return;
+                  setState(() => settings.mixedPort = port);
+                  await _saveSettings('端口已改为 $port', reconnect: true);
+                },
+              ),
+              switchTile(
+                  '允许局域网连接', '同 WiFi 设备可把代理指向本机 IP:端口', settings.allowLan,
+                  (v) async {
+                setState(() => settings.allowLan = v);
+                await _saveSettings(v ? '已允许局域网连接' : '已关闭局域网连接',
+                    reconnect: true);
+              }),
+              switchTile('流量嗅探', '从 TLS/HTTP 还原域名做分流（建议开）', settings.sniff,
+                  (v) async {
+                setState(() => settings.sniff = v);
+                await _saveSettings(v ? '嗅探已开' : '嗅探已关', reconnect: true);
+              }),
+              switchTile(
+                  'UDP 转发', '关掉后 UDP 流量被拦截（游戏/QUIC 受影响）', settings.udpEnabled,
+                  (v) async {
+                setState(() => settings.udpEnabled = v);
+                await _saveSettings(v ? 'UDP 已开' : 'UDP 已关', reconnect: true);
+              }),
+              ListTile(
+                title: const Text('系统代理（Windows）'),
+                subtitle: Text(switch (settings.systemProxyMode) {
+                  core.SystemProxyMode.auto => '自动接管：浏览器全走代理',
+                  core.SystemProxyMode.pac => 'PAC：国内直连、其余走代理',
+                  core.SystemProxyMode.off => '不接管：手动指向本地代理',
+                }),
+                trailing: DropdownButton<core.SystemProxyMode>(
+                  value: settings.systemProxyMode,
+                  items: const [
+                    DropdownMenuItem(
+                        value: core.SystemProxyMode.auto, child: Text('自动')),
+                    DropdownMenuItem(
+                        value: core.SystemProxyMode.pac, child: Text('PAC')),
+                    DropdownMenuItem(
+                        value: core.SystemProxyMode.off, child: Text('关闭')),
+                  ],
+                  onChanged: (v) async {
+                    if (v == null) return;
+                    setState(() => settings.systemProxyMode = v);
+                    await _saveSettings('系统代理模式已切换', reconnect: true);
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(height: 12),
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('DNS',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
+              ListTile(
+                title: const Text('远程 DNS（经代理，防污染）'),
+                subtitle: Text(settings.remoteDnsServer),
+                trailing: const Icon(Icons.edit_outlined),
+                onTap: () async {
+                  final v = await _editTextSetting(
+                      '远程 DNS 服务器', settings.remoteDnsServer);
+                  if (v == null || v.trim().isEmpty) return;
+                  setState(() => settings.remoteDnsServer = v.trim());
+                  await _saveSettings('远程 DNS 已更新', reconnect: true);
+                },
+              ),
+              ListTile(
+                title: const Text('本地 DNS（国内域名直连解析）'),
+                subtitle: Text(settings.localDnsServer),
+                trailing: const Icon(Icons.edit_outlined),
+                onTap: () async {
+                  final v = await _editTextSetting(
+                      '本地 DNS 服务器', settings.localDnsServer);
+                  if (v == null || v.trim().isEmpty) return;
+                  setState(() => settings.localDnsServer = v.trim());
+                  await _saveSettings('本地 DNS 已更新', reconnect: true);
+                },
+              ),
+              ListTile(
+                title: const Text('解析策略'),
+                trailing: DropdownButton<String>(
+                  value: settings.dnsStrategy,
+                  items: const [
+                    DropdownMenuItem(
+                        value: 'prefer_ipv4', child: Text('优先 IPv4')),
+                    DropdownMenuItem(
+                        value: 'prefer_ipv6', child: Text('优先 IPv6')),
+                    DropdownMenuItem(value: 'ipv4_only', child: Text('仅 IPv4')),
+                    DropdownMenuItem(value: 'ipv6_only', child: Text('仅 IPv6')),
+                  ],
+                  onChanged: (v) async {
+                    if (v == null) return;
+                    setState(() => settings.dnsStrategy = v);
+                    await _saveSettings('DNS 策略已更新', reconnect: true);
+                  },
+                ),
+              ),
+              ListTile(
+                title: const Text('更新 GeoIP/GeoSite 规则集'),
+                subtitle: const Text('清理缓存，下次连接重新下载最新规则集'),
+                trailing: const Icon(Icons.refresh),
+                onTap: () async {
+                  await _bridge.clearRuleCache();
+                  _showMessage('规则集缓存已清理，下次连接自动下载最新 Geo 数据');
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(height: 12),
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('高级',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              switchTile(
+                  'Mux 多路复用', '服务端须支持 sing-box mux，不支持会连不上', settings.multiplex,
+                  (v) async {
+                setState(() => settings.multiplex = v);
+                await _saveSettings(v ? 'Mux 已开' : 'Mux 已关', reconnect: true);
+              }),
+              switchTile('TCP Fast Open', '省重复连接一个 RTT，个别网络不兼容可关',
+                  settings.tcpFastOpen, (v) async {
+                setState(() => settings.tcpFastOpen = v);
+                await _saveSettings(v ? 'TFO 已开' : 'TFO 已关', reconnect: true);
+              }),
+              switchTile('TLS Fragment', '分片 ClientHello 抗 SNI 阻断，个别节点不兼容',
+                  settings.tlsFragment, (v) async {
+                setState(() => settings.tlsFragment = v);
+                await _saveSettings(v ? 'Fragment 已开' : 'Fragment 已关',
+                    reconnect: true);
+              }),
+              ListTile(
+                title: const Text('日志级别'),
+                subtitle: const Text('warn 省资源；排障时调 info/debug'),
+                trailing: DropdownButton<String>(
+                  value: settings.logLevel,
+                  items: const [
+                    DropdownMenuItem(value: 'warn', child: Text('warn')),
+                    DropdownMenuItem(value: 'info', child: Text('info')),
+                    DropdownMenuItem(value: 'debug', child: Text('debug')),
+                  ],
+                  onChanged: (v) async {
+                    if (v == null) return;
+                    setState(() => settings.logLevel = v);
+                    await _saveSettings('日志级别已更新', reconnect: true);
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(height: 12),
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('通用',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              switchTile(
+                  '开机自启（Windows）', '登录 Windows 后自动启动 cnm13', settings.autoStart,
+                  (v) async {
+                final ok = await WindowsAutoStart.setEnabled(v);
+                if (!ok) {
+                  _showMessage('开机自启设置失败（仅 Windows 支持）');
+                  return;
+                }
+                setState(() => settings.autoStart = v);
+                await _saveSettings(v ? '开机自启已开' : '开机自启已关');
+              }),
+              switchTile('启动时检查更新', '有新版弹窗提示下载链接', settings.checkUpdateOnStart,
+                  (v) async {
+                setState(() => settings.checkUpdateOnStart = v);
+                await _saveSettings(v ? '检查更新已开' : '检查更新已关');
+              }),
+              ListTile(
+                title: const Text('立即检查更新'),
+                subtitle: const Text('当前 v0.4.0'),
+                trailing: const Icon(Icons.system_update_outlined),
+                onTap: () => _checkUpdate(),
+              ),
+              ListTile(
+                title: const Text('一键诊断'),
+                subtitle: const Text('节点连通/系统代理/出口 IP/DNS 自检'),
+                trailing: const Icon(Icons.health_and_safety_outlined),
+                onTap: _runDiagnose,
+              ),
+              ListTile(
+                title: const Text('下载测速'),
+                subtitle: const Text('经代理下载约 10MB 算速度（需已连接）'),
+                trailing: const Icon(Icons.speed_outlined),
+                onTap: _runSpeedTest,
+              ),
+              ListTile(
+                title: const Text('备份配置'),
+                subtitle: const Text('复制完整配置 JSON（节点/订阅/设置/改名）'),
+                trailing: const Icon(Icons.backup_outlined),
+                onTap: () async {
+                  await Clipboard.setData(
+                      ClipboardData(text: _state.exportBackup()));
+                  _showMessage('配置备份已复制到剪贴板，粘贴保存好（内含节点凭据，别外传）');
+                },
+              ),
+              ListTile(
+                title: const Text('恢复配置'),
+                subtitle: const Text('粘贴备份 JSON 恢复（覆盖当前配置）'),
+                trailing: const Icon(Icons.restore_outlined),
+                onTap: _restoreBackup,
+              ),
+              ListTile(
+                title: const Text('累计流量'),
+                subtitle: Text(
+                    '下载 ${core.formatBytes(_state.totalDownBytes)} · 上传 ${core.formatBytes(_state.totalUpBytes)}（跨重启累计）'),
+                trailing: TextButton(
+                  onPressed: () {
+                    setState(() {
+                      _state.totalUpBytes = 0;
+                      _state.totalDownBytes = 0;
+                      _state.nodeTrafficBytes.clear();
+                    });
+                    _persist();
+                    _showMessage('累计流量已清零');
+                  },
+                  child: const Text('清零'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(height: 12),
+      Card(
         clipBehavior: Clip.antiAlias,
         child: Column(
           children: [
@@ -1708,6 +2843,7 @@ class _HomePageState extends State<HomePage> {
               _Section.groups,
               _Section.chain,
               _Section.rules,
+              _Section.logs,
             ])
               ListTile(
                 leading: Icon(section.icon),
@@ -1731,7 +2867,7 @@ class _HomePageState extends State<HomePage> {
               ),
               const SizedBox(height: 8),
               Text(
-                '节点/订阅/主题/模式/TUN/策略组/链式/分流规则保存在：\n'
+                '节点/订阅/改名/主题/模式/TUN/策略组/链式/分流规则/设置保存在：\n'
                 '${widget.storage.path}\n'
                 '（${widget.storage.note}）',
                 style: TextStyle(
@@ -1747,7 +2883,7 @@ class _HomePageState extends State<HomePage> {
               ),
               const SizedBox(height: 8),
               Text(
-                'cnm13 · 威软科技多核心代理客户端\n'
+                'cnm13 v0.4.0 · 威软科技多核心代理客户端\n'
                 '核心 sing-box（GPL-3.0）\n'
                 '不内置节点、不卖节点，请自备订阅或节点链接。',
                 style: TextStyle(
@@ -1761,6 +2897,95 @@ class _HomePageState extends State<HomePage> {
         ),
       ),
     ]);
+  }
+
+  Future<String?> _editTextSetting(String title, String initial) {
+    final controller = TextEditingController(text: initial);
+    return showDialog<String>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(border: OutlineInputBorder()),
+          onSubmitted: (v) => Navigator.of(context).pop(v),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(controller.text),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _restoreBackup() async {
+    final controller = TextEditingController();
+    final text = await showDialog<String>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('恢复配置'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLines: 6,
+          decoration: const InputDecoration(
+            labelText: '粘贴备份 JSON',
+            helperText: '会覆盖当前节点/订阅/设置，恢复前建议先备份当前配置。',
+            helperMaxLines: 2,
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(controller.text),
+            child: const Text('恢复'),
+          ),
+        ],
+      ),
+    );
+    if (text == null || text.trim().isEmpty || !mounted) return;
+    try {
+      final restored = core.AppState.importBackup(text);
+      setState(() {
+        _state.nodes = restored.nodes;
+        _state.subscriptions = restored.subscriptions;
+        _state.customNodeNames = restored.customNodeNames;
+        _state.settings = restored.settings;
+        _state.selectedNodeId = restored.selectedNodeId;
+        _state.themeMode = restored.themeMode;
+        _state.mode = restored.mode;
+        _state.tunEnabled = restored.tunEnabled;
+        _state.groups = restored.groups;
+        _state.activeGroupId = restored.activeGroupId;
+        _state.chain = restored.chain;
+        _state.customRules = restored.customRules;
+        _state.totalUpBytes = restored.totalUpBytes;
+        _state.totalDownBytes = restored.totalDownBytes;
+        _state.nodeTrafficBytes = restored.nodeTrafficBytes;
+        _mode = ProxyMode.fromCore(_state.mode);
+        _tunEnabled = _state.tunEnabled;
+        _nodes =
+            _withDisplayNames(_state.nodes.map(NodeItem.fromCore).toList());
+        final idx =
+            _nodes.indexWhere((n) => n.coreNode?.id == _state.selectedNodeId);
+        _selectedNodeIndex = idx < 0 ? 0 : idx;
+      });
+      _bridge.applySettings(_state.settings);
+      await _applyChange('配置已恢复，共 ${_nodes.length} 个节点');
+    } catch (e) {
+      _showMessage('恢复失败：备份内容不对（$e）');
+    }
   }
 
   Widget _buildPerksEntry(BuildContext context) {
@@ -2014,6 +3239,383 @@ class _PlaceholderPage extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// 节点改名弹窗：预填当前展示名，空名校验，取消返回 null 不改数据；
+/// 有自定义名时可一键恢复原名（返回原名，覆盖层自动清除）。
+class _RenameNodeDialog extends StatefulWidget {
+  const _RenameNodeDialog({
+    required this.currentName,
+    required this.originalName,
+    required this.hasCustomName,
+  });
+
+  final String currentName;
+  final String originalName;
+  final bool hasCustomName;
+
+  @override
+  State<_RenameNodeDialog> createState() => _RenameNodeDialogState();
+}
+
+class _RenameNodeDialogState extends State<_RenameNodeDialog> {
+  late final _controller = TextEditingController(text: widget.currentName);
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final name = _controller.text.trim();
+    if (name.isEmpty) {
+      setState(() => _error = '名字不能为空');
+      return;
+    }
+    Navigator.of(context).pop(name);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('节点改名'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        decoration: InputDecoration(
+          labelText: '节点名称',
+          helperText: '原名：${widget.originalName}。改名重启和订阅刷新都保留。',
+          errorText: _error,
+          border: const OutlineInputBorder(),
+        ),
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        if (widget.hasCustomName)
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(widget.originalName),
+            child: const Text('恢复原名'),
+          ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('保存')),
+      ],
+    );
+  }
+}
+
+/// 编辑节点链接弹窗：预填分享链接全文。
+class _EditNodeLinkDialog extends StatefulWidget {
+  const _EditNodeLinkDialog({required this.initial});
+  final String initial;
+
+  @override
+  State<_EditNodeLinkDialog> createState() => _EditNodeLinkDialogState();
+}
+
+class _EditNodeLinkDialogState extends State<_EditNodeLinkDialog> {
+  late final _controller = TextEditingController(text: widget.initial);
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final text = _controller.text.trim();
+    if (core.classifyImportInput(text) == core.ImportKind.unknown ||
+        core.classifyImportInput(text) == core.ImportKind.subscriptionUrl) {
+      setState(() => _error = '请放一条节点分享链接（不是订阅链接）。');
+      return;
+    }
+    Navigator.of(context).pop(text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('编辑节点链接'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        maxLines: 4,
+        decoration: InputDecoration(
+          labelText: '节点分享链接',
+          helperText: '保存后替换原节点并改为手动节点，订阅刷新不再覆盖它。',
+          helperMaxLines: 2,
+          errorText: _error,
+          border: const OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('保存')),
+      ],
+    );
+  }
+}
+
+/// 编辑订阅：备注/分组/自动更新间隔。
+class _EditSubscriptionDialog extends StatefulWidget {
+  const _EditSubscriptionDialog({required this.sub});
+  final core.SubscriptionInfo sub;
+
+  @override
+  State<_EditSubscriptionDialog> createState() =>
+      _EditSubscriptionDialogState();
+}
+
+class _EditSubscriptionDialogState extends State<_EditSubscriptionDialog> {
+  late final _remark = TextEditingController(text: widget.sub.remark);
+  late final _group = TextEditingController(text: widget.sub.group);
+  late int _hours = widget.sub.autoUpdateHours;
+
+  @override
+  void dispose() {
+    _remark.dispose();
+    _group.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('编辑订阅'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _remark,
+            decoration: const InputDecoration(
+              labelText: '备注（显示名）',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _group,
+            decoration: const InputDecoration(
+              labelText: '分组',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<int>(
+            initialValue: _hours,
+            decoration: const InputDecoration(
+              labelText: '自动更新',
+              border: OutlineInputBorder(),
+            ),
+            items: const [
+              DropdownMenuItem(value: 0, child: Text('不自动更新')),
+              DropdownMenuItem(value: 6, child: Text('每 6 小时')),
+              DropdownMenuItem(value: 12, child: Text('每 12 小时')),
+              DropdownMenuItem(value: 24, child: Text('每 24 小时')),
+            ],
+            onChanged: (v) => setState(() => _hours = v ?? 0),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(core.SubscriptionInfo(
+            url: widget.sub.url,
+            remark: _remark.text.trim(),
+            group: _group.text.trim(),
+            autoUpdateHours: _hours,
+            lastUpdatedMs: widget.sub.lastUpdatedMs,
+          )),
+          child: const Text('保存'),
+        ),
+      ],
+    );
+  }
+}
+
+/// 手动添加/编辑节点字段表单（对照 v2rayN 逐协议表单的常用字段子集；
+/// 冷门字段仍走分享链接导入/编辑链接）。
+class _NodeEditorDialog extends StatefulWidget {
+  const _NodeEditorDialog({this.existing});
+  final core.ProxyNode? existing;
+
+  @override
+  State<_NodeEditorDialog> createState() => _NodeEditorDialogState();
+}
+
+class _NodeEditorDialogState extends State<_NodeEditorDialog> {
+  late core.Protocol _protocol =
+      widget.existing?.protocol ?? core.Protocol.vless;
+  late final _name = TextEditingController(text: widget.existing?.name ?? '');
+  late final _server =
+      TextEditingController(text: widget.existing?.server ?? '');
+  late final _port =
+      TextEditingController(text: '${widget.existing?.port ?? 443}');
+  late final _uuid = TextEditingController(text: widget.existing?.uuid ?? '');
+  late final _password =
+      TextEditingController(text: widget.existing?.password ?? '');
+  late final _method =
+      TextEditingController(text: widget.existing?.method ?? 'aes-256-gcm');
+  late final _network =
+      TextEditingController(text: widget.existing?.network ?? 'tcp');
+  late final _path = TextEditingController(text: widget.existing?.path ?? '');
+  late final _host = TextEditingController(text: widget.existing?.host ?? '');
+  late final _sni = TextEditingController(text: widget.existing?.sni ?? '');
+  late bool _tls = widget.existing?.tls ?? true;
+  late bool _insecure = widget.existing?.insecure ?? false;
+  String? _error;
+
+  @override
+  void dispose() {
+    for (final c in [
+      _name,
+      _server,
+      _port,
+      _uuid,
+      _password,
+      _method,
+      _network,
+      _path,
+      _host,
+      _sni,
+    ]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  String? _v(TextEditingController c) =>
+      c.text.trim().isEmpty ? null : c.text.trim();
+
+  void _submit() {
+    final port = int.tryParse(_port.text.trim());
+    if (_server.text.trim().isEmpty ||
+        port == null ||
+        port < 1 ||
+        port > 65535) {
+      setState(() => _error = '服务器和端口（1-65535）必填且要合法');
+      return;
+    }
+    final node = core.ProxyNode(
+      id: widget.existing?.id ?? 'n${DateTime.now().microsecondsSinceEpoch}',
+      name: _name.text.trim().isEmpty
+          ? '${_server.text.trim()}:$port'
+          : _name.text.trim(),
+      protocol: _protocol,
+      server: _server.text.trim(),
+      port: port,
+      uuid: _v(_uuid),
+      password: _v(_password),
+      method: _protocol == core.Protocol.shadowsocks ? _v(_method) : null,
+      network: _v(_network) ?? 'tcp',
+      path: _v(_path),
+      host: _v(_host),
+      tls: _tls,
+      sni: _v(_sni),
+      insecure: _insecure,
+      flow: widget.existing?.flow,
+      alpn: widget.existing?.alpn,
+      fingerprint: widget.existing?.fingerprint,
+      publicKey: widget.existing?.publicKey,
+      shortId: widget.existing?.shortId,
+      obfs: widget.existing?.obfs,
+      obfsPassword: widget.existing?.obfsPassword,
+      congestion: widget.existing?.congestion,
+      alterId: widget.existing?.alterId,
+      security: widget.existing?.security,
+    );
+    Navigator.of(context).pop(node);
+  }
+
+  Widget _field(String label, TextEditingController c, {bool obscure = false}) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: TextField(
+        controller: c,
+        obscureText: obscure,
+        decoration: InputDecoration(
+          labelText: label,
+          isDense: true,
+          border: const OutlineInputBorder(),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.existing == null ? '手动添加节点' : '编辑节点'),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<core.Protocol>(
+                initialValue: _protocol,
+                decoration: const InputDecoration(
+                  labelText: '协议',
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  for (final p in core.Protocol.values)
+                    if (p != core.Protocol.wireguard)
+                      DropdownMenuItem(value: p, child: Text(p.name)),
+                ],
+                onChanged: (v) => setState(() => _protocol = v ?? _protocol),
+              ),
+              const SizedBox(height: 10),
+              _field('名称（备注）', _name),
+              _field('服务器地址', _server),
+              _field('端口', _port),
+              _field('UUID / 用户名', _uuid),
+              _field('密码', _password, obscure: true),
+              if (_protocol == core.Protocol.shadowsocks)
+                _field('加密方式 method', _method),
+              _field('传输 network（tcp/ws/grpc/h2/httpupgrade）', _network),
+              _field('路径 path / serviceName', _path),
+              _field('Host', _host),
+              _field('SNI', _sni),
+              SwitchListTile(
+                title: const Text('TLS'),
+                value: _tls,
+                onChanged: (v) => setState(() => _tls = v),
+              ),
+              SwitchListTile(
+                title: const Text('跳过证书验证'),
+                value: _insecure,
+                onChanged: (v) => setState(() => _insecure = v),
+              ),
+              if (_error != null)
+                Text(_error!,
+                    style: const TextStyle(color: AppColors.latencyRed)),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('保存')),
+      ],
     );
   }
 }
