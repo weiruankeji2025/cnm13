@@ -1,0 +1,30 @@
+name: import-v081
+on:
+  push:
+    paths: ['.github/workflows/import-v081.yml']
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {token: "${{ github.token }}", fetch-depth: 0}
+      - name: Import v0.8.1 source zip
+        run: |
+          set -e
+          cp .github/workflows/build.yml /tmp/build.yml.keep
+          unzip -l cnm13-source-v0.8.1.zip | head -100
+          unzip -o cnm13-source-v0.8.1.zip
+          cp /tmp/build.yml.keep .github/workflows/build.yml
+          grep -n '^version:' pubspec.yaml
+          ls -R dist 2>/dev/null | head -80 || true
+          rm -f cnm13-source-v0.8.1.zip
+          git config user.name github-actions[bot]
+          git config user.email github-actions[bot]@users.noreply.github.com
+          git add -A
+          git add -f dist/v0.8.1 dist/experimental dist/README.md 2>/dev/null || true
+          git status --short | head -100
+          git diff --cached --stat | tail -5
+          git commit -m 'feat: import v0.8.1 source (tray click fix)'
+          git push
