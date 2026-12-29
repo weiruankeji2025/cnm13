@@ -25,9 +25,9 @@ jobs:
         run: |
           set -e
           cp artifacts/cnm13-windows-zip/*.zip release-assets/cnm13-windows-v0.6.0.zip
-          cp artifacts/cnm13-android-arm64-v8a-apk/*.apk release-assets/cnm13-v0.6.0-android-arm64-v8a.apk
-          cp artifacts/cnm13-android-armeabi-v7a-apk/*.apk release-assets/cnm13-v0.6.0-android-armeabi-v7a.apk
-          cp artifacts/cnm13-android-x86_64-apk/*.apk release-assets/cnm13-v0.6.0-android-x86_64.apk
+          cp artifacts/cnm13-android-arm64-v8a/*.apk release-assets/cnm13-v0.6.0-android-arm64-v8a.apk
+          cp artifacts/cnm13-android-armeabi-v7a/*.apk release-assets/cnm13-v0.6.0-android-armeabi-v7a.apk
+          cp artifacts/cnm13-android-x86_64/*.apk release-assets/cnm13-v0.6.0-android-x86_64.apk
           ls -lh release-assets/
           test -f dist/v0.6.0/RELEASE-NOTES.md
       - name: Publish v0.6.0 release
