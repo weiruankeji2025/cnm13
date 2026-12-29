@@ -21,11 +21,16 @@ jobs:
           unzip -q cnm13-source-v0.2.0.zip -d /tmp/cnm13-extract
           count=$(find /tmp/cnm13-extract -type f | wc -l)
           echo "extracted file count: $count"
-          find /tmp/cnm13-extract -type f | sort
           test "$count" -eq 53
+          echo "===BUILD_YML_DIFF_BEGIN==="
+          diff -u .github/workflows/build.yml /tmp/cnm13-extract/.github/workflows/build.yml || true
+          echo "===BUILD_YML_DIFF_END==="
+          echo "===BUILD_YML_NEW_BEGIN==="
+          cat /tmp/cnm13-extract/.github/workflows/build.yml
+          echo "===BUILD_YML_NEW_END==="
           cp -a /tmp/cnm13-extract/. .
-          rm -f cnm13-source-v0.2.0.zip .github/workflows/extract-v020.yml
-          echo "tracked files after overlay: $(git ls-files | wc -l)"
+          git checkout -- .github/workflows/build.yml
+          rm -f cnm13-source-v0.2.0.zip
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
