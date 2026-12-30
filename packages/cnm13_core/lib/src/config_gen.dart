@@ -162,6 +162,11 @@ Map<String, dynamic> generateSingBoxConfig(
         'sniffer': ['tls', 'http', 'quic']
       },
     if (!options.udpEnabled) {'network': 'udp', 'outbound': 'block'},
+    // TUN 下劫持全部 53 端口 DNS 进核心解析器（sing-box 官方
+    // hijack-dns action）：系统 DNS 没被改指向时查询也会进 TUN，
+    // 不劫持就会以 UDP 打到代理 outbound 被丢、整机解析全挂
+    // （成熟 TUN 客户端标配，见 sing-box route rule 文档）。
+    if (options.tun) {'port': 53, 'action': 'hijack-dns'},
     // 用户自定义规则排在内置规则之前，优先命中。
     for (final rule in customRules.where((r) => r.enabled)) rule.toRouteRule(),
     {'ip_is_private': true, 'outbound': 'direct'},
@@ -253,7 +258,14 @@ Map<String, dynamic> generateSingBoxConfig(
         {
           'type': 'tun',
           'tag': 'tun-in',
+          // 固定网卡名：失败回滚/残留清理时能按名定位，
+          // 也方便用户在适配器列表里认出 cnm13 的网卡。
+          'interface_name': 'cnm13-tun',
           'address': ['172.19.0.1/30'],
+          'mtu': 9000,
+          // auto_route 把默认路由指向 TUN；strict_route 在
+          // Windows 加防火墙规则防多宿主 DNS 泄漏（官方文档）。
+          // 两者都需管理员权限，上层连接前先查提权。
           'auto_route': true,
           'strict_route': true,
           'stack': 'mixed'

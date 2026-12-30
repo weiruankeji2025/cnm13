@@ -17,6 +17,7 @@ import 'package:cnm13_core/cnm13_core.dart' as core;
 import 'package:flutter/services.dart';
 
 import 'system_proxy.dart';
+import 'tun_admin.dart';
 
 enum ProxyMode {
   global('全局'),
@@ -233,7 +234,7 @@ class RealCoreBridge implements CoreBridge {
   /// 订阅拉取等普通请求。
   HttpClient get _httpClient => _httpClientInstance ??= HttpClient()
     ..connectionTimeout = const Duration(seconds: 15)
-    ..userAgent = 'cnm13/0.8.5';
+    ..userAgent = 'cnm13/0.9.0';
 
   // /traffic 流式累计（见 traffic()）。
   StreamSubscription<String>? _trafficSub;
@@ -426,10 +427,38 @@ class RealCoreBridge implements CoreBridge {
       );
     }
     final kind = _settings.coreKind;
-    if (kind == core.CoreKind.xray && _tun) {
-      throw CoreException('Xray 核心暂不支持 TUN 模式，请关 TUN 或切换回 sing-box 核心。');
+    // TUN 决策先行（互斥/提权/Xray 不支持）：不满足在停旧连接
+    // 之前就明确报错，旧连接保持，不留半截状态。
+    final plan = core.resolveTunPlan(
+      tunEnabled: _tun,
+      systemProxyMode: _settings.systemProxyMode,
+      isWindows: Platform.isWindows,
+      isMobile: false,
+      isElevated: await TunAdmin.isElevated(),
+      coreIsXray: kind == core.CoreKind.xray,
+    );
+    if (plan.blockingError != null) {
+      throw CoreException(plan.blockingError!);
+    }
+    if (plan.needsElevation) {
+      throw CoreException(
+          'TUN 模式需要管理员权限。请在界面上重新打开 TUN 开关，'
+          '按提示以管理员身份重启 cnm13 后再连接。');
     }
     final binary = _locateBinary(kind);
+    if (_tun && Platform.isWindows) {
+      // wintun.dll 必须与 sing-box.exe 同目录（官方包内含，
+      // CI 打包时随包复制）；缺了核心起 TUN 必失败，先明说。
+      final sep = Platform.pathSeparator;
+      final dir = binary.contains(sep)
+          ? binary.substring(0, binary.lastIndexOf(sep))
+          : '.';
+      if (!File('$dir${sep}wintun.dll').existsSync()) {
+        throw CoreException(
+            'TUN 需要的 wintun.dll 不在核心目录（$dir），安装包不完整，'
+            '请重新下载完整安装包。');
+      }
+    }
     final core.CoreProcess process = kind == core.CoreKind.xray
         ? core.XrayProcess(binaryPath: binary)
         : core.SingBoxProcess(binaryPath: binary);
@@ -458,11 +487,10 @@ class RealCoreBridge implements CoreBridge {
     // writeAndCheck 已校验过，start 不再重复 spawn 一次 check。
     final started = await process.start(configPath, alreadyChecked: true);
     if (!started) {
-      _process = null;
-      _current = null;
-      _currentRequest = null;
+      await _rollbackFailedConnect(process);
       throw CoreException(
-        '${kind.label} 启动失败。最近日志：\n${_recentLogs.take(5).join('\n')}',
+        '${kind.label} 启动失败${_tun ? '（TUN 路由已回滚）' : ''}。'
+        '最近日志：\n${_recentLogs.take(5).join('\n')}',
       );
     }
     _process = process;
@@ -473,8 +501,10 @@ class RealCoreBridge implements CoreBridge {
     // sing-box 查 Clash API /version；Xray 查 Stats API。
     for (var i = 0; i < 25; i++) {
       if (!process.isRunning) {
+        await _rollbackFailedConnect(process);
         throw CoreException(
-          '${kind.label} 启动后退出。最近日志：\n${_recentLogs.take(5).join('\n')}',
+          '${kind.label} 启动后退出${_tun ? '（TUN 路由已回滚）' : ''}。'
+          '最近日志：\n${_recentLogs.take(5).join('\n')}',
         );
       }
       final ready = kind == core.CoreKind.xray
@@ -489,12 +519,11 @@ class RealCoreBridge implements CoreBridge {
       }
       await Future<void>.delayed(const Duration(milliseconds: 200));
     }
-    await process.stop();
-    _process = null;
-    _current = null;
-    _currentRequest = null;
+    await _rollbackFailedConnect(process);
     throw CoreException(
-      '${kind.label} 启动超时（核心 API 未就绪）。最近日志：\n${_recentLogs.take(5).join('\n')}',
+      '${kind.label} 启动超时（核心 API 未就绪）'
+      '${_tun ? '，TUN 路由已回滚' : ''}。'
+      '最近日志：\n${_recentLogs.take(5).join('\n')}',
     );
   }
 
@@ -504,11 +533,21 @@ class RealCoreBridge implements CoreBridge {
   Future<void> _afterConnected(NodeItem node) async {
     final parts = <String>[];
     var proxyError = '';
+    // 互斥：TUN 开时 effective 为 off，绝不叠加系统代理。
+    final effectiveProxyMode = core
+        .resolveTunPlan(
+          tunEnabled: _tun,
+          systemProxyMode: _settings.systemProxyMode,
+          isWindows: Platform.isWindows,
+          isMobile: false,
+          isElevated: true,
+          coreIsXray: false,
+        )
+        .effectiveSystemProxyMode;
     if (Platform.isWindows &&
-        !_tun &&
-        _settings.systemProxyMode != core.SystemProxyMode.off) {
+        effectiveProxyMode != core.SystemProxyMode.off) {
       try {
-        if (_settings.systemProxyMode == core.SystemProxyMode.pac) {
+        if (effectiveProxyMode == core.SystemProxyMode.pac) {
           final pacUrl = await _pacServer
               .start(core.generatePacScript(mixedPort: _mixedPort));
           await _proxy.enablePac(pacUrl);
@@ -527,7 +566,8 @@ class RealCoreBridge implements CoreBridge {
     } else if (_tun) {
       parts.add('TUN 模式，全部流量走节点');
     } else if (Platform.isWindows &&
-        _settings.systemProxyMode == core.SystemProxyMode.off) {
+        effectiveProxyMode == core.SystemProxyMode.off &&
+        !_tun) {
       parts.add('系统代理未接管（设置里关了），浏览器需手动指向 127.0.0.1:$_mixedPort');
     } else {
       parts.add(
@@ -634,6 +674,29 @@ class RealCoreBridge implements CoreBridge {
     _process = null;
   }
 
+  /// 连接失败回滚：停核心（sing-box 正常退出会撤掉 TUN 网卡与
+  /// auto_route 路由；kill 兜底见 CoreProcess.stop）、恢复系统
+  /// 代理原状、清连接状态。绝不留指向死端口的系统代理或
+  /// 指向已消失 TUN 网卡的残留路由让整机断网。
+  Future<void> _rollbackFailedConnect(core.CoreProcess process) async {
+    try {
+      await process.stop();
+    } catch (_) {}
+    _process = null;
+    _current = null;
+    _currentRequest = null;
+    _connectionStatus = null;
+    _selfTestOk = null;
+    if (Platform.isWindows) {
+      try {
+        await _proxy.restore();
+      } catch (_) {}
+      try {
+        await _pacServer.stop();
+      } catch (_) {}
+    }
+  }
+
   Future<void> _restartIfConnected() async {
     final node = _current;
     final request = _currentRequest;
@@ -650,8 +713,30 @@ class RealCoreBridge implements CoreBridge {
 
   @override
   Future<void> setTunEnabled(bool enabled) async {
+    final prevTun = _tun;
+    final rollbackNode = _current;
+    final rollbackRequest = _currentRequest;
+    final wasConnected = rollbackNode != null;
     _tun = enabled;
-    await _restartIfConnected();
+    try {
+      await _restartIfConnected();
+    } catch (e) {
+      // 切换失败回滚到切换前状态：恢复 TUN 开关原值，
+      // 原来连着就按原状态重连；重连也失败则彻底断开并
+      // 恢复系统代理，不留残留路由/死代理。
+      _tun = prevTun;
+      if (wasConnected) {
+        try {
+          await disconnect();
+          await connect(rollbackNode, request: rollbackRequest);
+        } catch (_) {
+          try {
+            await disconnect();
+          } catch (_) {}
+        }
+      }
+      throw CoreException('TUN ${enabled ? '开启' : '关闭'}失败，已回滚到切换前状态：$e');
+    }
   }
 
   @override
@@ -707,7 +792,7 @@ class RealCoreBridge implements CoreBridge {
               onTimeout: () => throw CoreException('订阅拉取超时（20 秒），检查网络/链接'),
             );
         req.headers.set('User-Agent',
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) cnm13/0.8.5');
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) cnm13/0.9.0');
         req.headers.set('Accept', '*/*');
         final resp = await req.close().timeout(const Duration(seconds: 20),
             onTimeout: () => throw CoreException('订阅拉取超时（20 秒），检查网络/链接'));

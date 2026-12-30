@@ -1,5 +1,16 @@
 # 更新日志
 
+## v0.9.0（2026-12-30）TUN 模式 + Windows 安装包（招募真机测试）
+
+- TUN 模式（Windows/sing-box）：auto_route/strict_route 防 DNS
+  泄漏、与系统代理互斥、非管理员弹窗提权重启、失败回滚撤路由
+  恢复代理；wintun.dll 随包（CI 缺失报错）。
+- Windows 安装包 cnm13-setup（Inno Setup，与 zip 并列，+sha256）：
+  升级/卸载不碰 %APPDATA%\cnm13，CI 静默装卸冒烟验证。
+  未签名（SignPath 审核中），SmartScreen 需手动放行。
+- 如实标注：TUN/安装包/v0.8.5 托盘修复均未真机验证，公开招募
+  帮测反馈。核心单测 173/173、UI 11/11。
+
 ## v0.8.5（2026-12-30）全面审计修复：托盘/单实例/内存/导入导出/同步状态
 
 - 托盘点不动根因：tray_manager 0.5.3 Windows 原生发的事件名是

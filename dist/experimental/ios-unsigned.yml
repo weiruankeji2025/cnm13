@@ -154,6 +154,40 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Flutter 新版默认 SwiftPM、无 Podfile：缺了就写标准 Runner-only Podfile
+          if [ ! -f ios/Podfile ]; then
+            echo "ios/Podfile 不存在，写入标准 Podfile"
+            cat > ios/Podfile <<'POD'
+          platform :ios, '15.0'
+          ENV['COCOAPODS_DISABLE_STATS'] = 'true'
+          project 'Runner', {'Debug' => :debug, 'Profile' => :release, 'Release' => :release}
+          def flutter_root
+            generated_xcode_build_settings_path = File.expand_path(File.join('..', 'Flutter', 'Generated.xcconfig'), __FILE__)
+            unless File.exist?(generated_xcode_build_settings_path)
+              raise "#{generated_xcode_build_settings_path} must exist. If you're running pod install manually, make sure flutter pub get is executed first"
+            end
+            File.foreach(generated_xcode_build_settings_path) do |line|
+              matches = line.match(/FLUTTER_ROOT\=(.*)/)
+              return matches[1].strip if matches
+            end
+            raise "FLUTTER_ROOT not found in #{generated_xcode_build_settings_path}. Try deleting Generated.xcconfig, then run flutter pub get"
+          end
+          require File.expand_path(File.join('packages', 'flutter_tools', 'bin', 'podhelper'), flutter_root)
+          flutter_ios_podfile_setup
+          target 'Runner' do
+            use_frameworks!
+            flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
+            target 'RunnerTests' do
+              inherit! :search_paths
+            end
+          end
+          post_install do |installer|
+            installer.pods_project.targets.each do |target|
+              flutter_additional_ios_build_settings(target)
+            end
+          end
+          POD
+          fi
           python3 - <<'PY'
           import pathlib, re
           p = pathlib.Path('ios/Podfile')
@@ -178,6 +212,11 @@ jobs:
           p.write_text(s)
           print('Podfile 核对通过：只有 Runner 挂 pods')
           PY
+          # 仓里 Generated.xcconfig 的 FLUTTER_ROOT 是本地路径，CI 上重写
+          FR=$(dirname $(dirname $(which flutter)))
+          echo "FLUTTER_ROOT 重写为 $FR"
+          sed -i '' "s|^FLUTTER_ROOT=.*|FLUTTER_ROOT=$FR|" ios/Flutter/Generated.xcconfig
+          grep FLUTTER_ROOT ios/Flutter/Generated.xcconfig
           (cd ios && pod install)
           ruby dist/experimental/add_packet_tunnel.rb
       # libbox xcframework：官方 sing-box 无预编译 xcframework 发布资产，

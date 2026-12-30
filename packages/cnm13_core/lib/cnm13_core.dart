@@ -8,5 +8,6 @@ export 'src/policy.dart';
 export 'src/app_state.dart';
 export 'src/node_ops.dart';
 export 'src/desktop.dart';
+export 'src/tun.dart';
 export 'src/sync_crypto.dart';
 export 'src/sync.dart';

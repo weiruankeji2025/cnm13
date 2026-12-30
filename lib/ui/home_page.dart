@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io' show exit;
+import 'dart:io' show Platform, exit;
 import 'dart:ui' show AppExitResponse;
 
 import 'package:cnm13_core/cnm13_core.dart' as core;
@@ -17,6 +17,7 @@ import 'personal_center.dart';
 import 'system_proxy.dart';
 import 'theme.dart';
 import 'tray_hotkey.dart';
+import 'tun_admin.dart';
 
 /// 延迟着色：绿 <150ms，黄 150–399ms，红 >=400ms，未测为灰。
 Color latencyColor(BuildContext context, int? latencyMs) {
@@ -381,7 +382,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _checkUpdate({bool silent = false}) async {
-    final result = await _bridge.checkUpdate('0.8.5');
+    final result = await _bridge.checkUpdate('0.9.0');
     if (!mounted) return;
     if (result == null) {
       if (!silent) _showMessage('已是最新版（或检查更新失败，网络不通时稍后再试）');
@@ -954,7 +955,7 @@ class _HomePageState extends State<HomePage> {
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 8, 8, 16),
               child: Text(
-                'sing-box v1.14.12\nXray v26.12.22\ncnm13 v0.8.5',
+                'sing-box v1.14.12\nXray v26.12.22\ncnm13 v0.9.0',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant),
               ),
@@ -1402,12 +1403,47 @@ class _HomePageState extends State<HomePage> {
             Switch(
               value: _tunEnabled,
               onChanged: (value) async {
+                // Windows 开 TUN 需管理员：非管理员先明确提示，
+                // 确认后保存开关、断开连接（恢复系统代理）、
+                // 以管理员身份重启；取消则开关保持原状。
+                if (value && Platform.isWindows && !await TunAdmin.isElevated()) {
+                  if (!mounted) return;
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      title: const Text('TUN 需要管理员权限'),
+                      content: const Text(core.tunElevationPrompt),
+                      actions: [
+                        TextButton(
+                            onPressed: () => Navigator.pop(ctx, false),
+                            child: const Text('取消')),
+                        FilledButton(
+                            onPressed: () => Navigator.pop(ctx, true),
+                            child: const Text('以管理员身份重启')),
+                      ],
+                    ),
+                  );
+                  if (ok != true) return;
+                  _state.tunEnabled = true;
+                  _persist();
+                  try {
+                    await _bridge.disconnect();
+                  } catch (_) {}
+                  try {
+                    await TunAdmin.relaunchElevated();
+                  } catch (e) {
+                    if (mounted) _showError('提权重启失败：$e');
+                    return;
+                  }
+                  exit(0);
+                }
                 try {
                   await _bridge.setTunEnabled(value);
                   if (mounted) setState(() => _tunEnabled = value);
                   _state.tunEnabled = value;
                   _persist();
                 } catch (e) {
+                  // 桥接层已回滚，开关 UI 保持切换前状态。
                   if (mounted) _showError(e);
                 }
               },
@@ -3483,7 +3519,7 @@ class _HomePageState extends State<HomePage> {
               }),
               ListTile(
                 title: const Text('立即检查更新'),
-                subtitle: const Text('当前 v0.8.5'),
+                subtitle: const Text('当前 v0.9.0'),
                 trailing: const Icon(Icons.system_update_outlined),
                 onTap: () => _checkUpdate(),
               ),
@@ -3593,7 +3629,7 @@ class _HomePageState extends State<HomePage> {
               ),
               const SizedBox(height: 8),
               Text(
-                'cnm13 v0.8.5 · 威软科技多核心代理客户端\n'
+                'cnm13 v0.9.0 · 威软科技多核心代理客户端\n'
                 '核心 sing-box（GPL-3.0）+ Xray-core（MPL-2.0，Windows）\n'
                 '不内置节点、不卖节点，请自备订阅或节点链接。',
                 style: TextStyle(
