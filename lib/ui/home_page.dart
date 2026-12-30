@@ -1653,7 +1653,7 @@ class _HomePageState extends State<HomePage> {
     _persist();
     final okCount = updated.where((n) => n.realLatencyMs != null).length;
     _showMessage('真延迟测试完成：$okCount/${updated.length} 个节点真通，'
-        '其余超时/不通已标「真 —」');
+        '其余真延迟不可用已回退 TCP 握手测延迟（真延迟标「真 —」）');
   }
 
   /// 剪贴板导入：读剪贴板文本走智能识别（订阅/节点链接/批量）。

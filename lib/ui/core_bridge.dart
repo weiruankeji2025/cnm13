@@ -176,7 +176,8 @@ abstract interface class CoreBridge {
   Future<int?> testRealLatency(NodeItem node);
 
   /// 全部节点真延迟（限并发，经各 outbound 探测 generate_204）；
-  /// 需已连接，未连接/超时节点 realLatencyMs=null 明示失败。
+  /// 需已连接；真延迟不可用逐个回退 TCP 握手写 latencyMs，
+  /// realLatencyMs=null 明示真延迟未测通，不冒充。
   Future<List<NodeItem>> testAllRealLatency(List<NodeItem> nodes);
 
   /// 连接健康探活：经本地代理请求 generate_204，返回 (是否通, 毫秒)。
@@ -1082,22 +1083,28 @@ class RealCoreBridge implements CoreBridge {
   Future<List<NodeItem>> testAllRealLatency(List<NodeItem> nodes) async {
     // 限并发 4：真延迟要经每个 outbound 建连探测，并发太高
     // 会把节点/本地连接打满反而测不准（v2rayN 同理限并发）。
-    final results = List<NodeItem?>.filled(nodes.length, null);
-    var next = 0;
-    Future<void> worker() async {
-      while (next < nodes.length) {
-        final index = next++;
-        final ms = await testRealLatency(nodes[index]);
-        nodes[index].coreNode?.realLatencyMs = ms;
-        results[index] = nodes[index].withRealLatency(ms);
-      }
-    }
-
-    final workers = nodes.length < 4 ? nodes.length : 4;
-    if (workers > 0) {
-      await Future.wait(List.generate(workers, (_) => worker()));
-    }
-    return [for (var i = 0; i < nodes.length; i++) results[i]!];
+    // 真延迟不可用（未连接/超时/核心无 delay 接口）逐个回退
+    // TCP 握手：结果写 TCP 延迟，真延迟保持 null 不冒充真通。
+    final byNode = <core.ProxyNode, NodeItem>{
+      for (final n in nodes)
+        if (n.coreNode != null) n.coreNode!: n,
+    };
+    final probed = await core.probeRealLatencyWithFallback(
+      byNode.keys.toList(),
+      realProbe: (node) => testRealLatency(byNode[node]!),
+      concurrency: 4,
+    );
+    final resultByNode = {for (final r in probed) r.node: r};
+    return [
+      for (final n in nodes)
+        if (n.coreNode == null || resultByNode[n.coreNode] == null)
+          n.withRealLatency(null)
+        else
+          n
+              .withRealLatency(resultByNode[n.coreNode]!.realMs)
+              .withLatency(
+                  resultByNode[n.coreNode]!.tcpMs ?? n.latencyMs),
+    ];
   }
 
   @override
