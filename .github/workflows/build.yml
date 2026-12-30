@@ -103,6 +103,9 @@ jobs:
           mv /tmp/cnm13-lib lib
           cp /tmp/cnm13-pubspec.yaml pubspec.yaml
           cp /tmp/cnm13-README.md README.md
+          # 专有图标覆盖 flutter create 默认图标（红色 C 形标志）
+          cp -r android-src/res/* android/app/src/main/res/
+          test -f android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
       - name: 注入 cnm13 安卓核心代码（VpnService+libbox）
         shell: bash
         run: |
@@ -187,6 +190,9 @@ jobs:
           mv /tmp/cnm13-lib lib
           cp /tmp/cnm13-pubspec.yaml pubspec.yaml
           cp /tmp/cnm13-README.md README.md
+          # 专有图标覆盖 flutter create 默认图标（红色 C 形标志）
+          cp assets/logo.ico windows/runner/resources/app_icon.ico
+          test -f windows/runner/resources/app_icon.ico
       - run: flutter pub get
       - run: flutter build windows --release
       - name: 内置 sing-box 核心（官方 v1.14.12，校验 SHA256）
