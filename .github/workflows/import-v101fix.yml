@@ -1,0 +1,23 @@
+name: import-v101fix
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unzip source and push
+        run: |
+          cp -a .github/workflows /tmp/workflows-backup
+          unzip -o cnm13-source-v1.0.0.zip
+          rm -rf .github/workflows
+          mkdir -p .github
+          cp -a /tmp/workflows-backup .github/workflows
+          rm -f cnm13-source-v1.0.0.zip
+          git config user.name "weiruankeji2025"
+          git config user.email "281771662+weiruankeji2025@users.noreply.github.com"
+          git add -A
+          git commit -m "cnm13 v1.0.0 build107修复 真延迟回退" || echo "no changes"
+          git push
