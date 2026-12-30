@@ -209,6 +209,7 @@ class WindowsTrayHotkey with TrayListener, WindowListener {
     required this.onHotkey,
     required this.onError,
     this.onCloseRequested,
+    this.onVisibilityChanged,
   });
 
   /// 托盘菜单动作（连接/断开、切模式、退出；显示/隐藏本类直接处理）。
@@ -223,6 +224,12 @@ class WindowsTrayHotkey with TrayListener, WindowListener {
   /// 用户点窗口关闭按钮（window_manager 拦截后回调）；
   /// 由 UI 决定藏到托盘还是退出。未设置时默认藏到托盘。
   final void Function()? onCloseRequested;
+
+  /// 窗口显隐变化（true=恢复显示，false=藏托盘）。UI 据此在
+  /// 隐藏期暂停探活重连判定、恢复时复核系统代理与探活。
+  final void Function(bool visible)? onVisibilityChanged;
+
+  bool get windowVisible => _windowVisible;
 
   static bool get supported => Platform.isWindows;
 
@@ -421,6 +428,7 @@ class WindowsTrayHotkey with TrayListener, WindowListener {
   void showWindow() {
     if (!supported) return;
     _windowVisible = true;
+    onVisibilityChanged?.call(true);
     unawaited(() async {
       try {
         await windowManager.restore();
@@ -438,10 +446,14 @@ class WindowsTrayHotkey with TrayListener, WindowListener {
   void hideWindow({bool balloon = false}) {
     if (!supported) return;
     _windowVisible = false;
+    onVisibilityChanged?.call(false);
     unawaited(() async {
       try {
+        // 只藏窗口，绝不动核心/系统代理，也不 EmptyWorkingSet：
+        // 把 Dart VM 工作集整页出会拖垮定时器与探活、误判假连接
+        // 后自动重连拆掉好连接（v1.0.0 真机根因）。成熟客户端
+        // （Clash Verge/v2rayN）藏托盘同样只 hide。
         await windowManager.hide();
-        trimWorkingSet();
       } catch (e) {
         trayDiagnosticLog('tray: hide failed $e');
       }
@@ -779,22 +791,6 @@ void _hotkeyIsolateEntry(Map<String, dynamic> config) {
 }
 
 
-/// 藏到托盘后把工作集还给系统（任务管理器内存数字明显下降；
-/// 窗口恢复时按需重新载入，不丢数据）。
-void trimWorkingSet() {
-  if (!Platform.isWindows) return;
-  try {
-    final psapi = DynamicLibrary.open('psapi.dll');
-    final kernel32 = DynamicLibrary.open('kernel32.dll');
-    final getCurrentProcess = kernel32.lookupFunction<
-        Pointer<Void> Function(), Pointer<Void> Function()>(
-        'GetCurrentProcess');
-    final emptyWorkingSet = psapi.lookupFunction<
-        Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>(
-        'EmptyWorkingSet');
-    emptyWorkingSet(getCurrentProcess());
-  } catch (_) {}
-}
 
 /// 等待第二进程 SetEvent 的 isolate（WaitForSingleObject 阻塞等待，
 /// 零轮询零 CPU；事件为自动重置，每次唤醒消费一次）。

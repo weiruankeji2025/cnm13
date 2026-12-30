@@ -240,6 +240,15 @@ class _HomePageState extends State<HomePage> {
         if (mounted) _showMessage(message);
       },
       // window_manager 拦截关窗后回调：设置开启藏托盘，否则真退出。
+      onVisibilityChanged: (visible) {
+        if (visible && _connected) {
+          // 从托盘恢复：隐藏期探活失败不算数，清零后立即复探，
+          // 并复核系统代理（被清掉会探活通但浏览器直连失效）。
+          _health.reset();
+          unawaited(_bridge.reassertSystemProxy());
+          unawaited(_probeHealth());
+        }
+      },
       onCloseRequested: () {
         if (core.shouldMinimizeToTray(
           closeToTraySetting: _state.settings.closeToTray,
@@ -380,7 +389,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _checkUpdate({bool silent = false}) async {
-    final result = await _bridge.checkUpdate('1.0.0');
+    final result = await _bridge.checkUpdate('1.0.1');
     if (!mounted) return;
     if (result == null) {
       if (!silent) _showMessage('已是最新版（或检查更新失败，网络不通时稍后再试）');
@@ -612,7 +621,8 @@ class _HomePageState extends State<HomePage> {
     try {
       final (ok, ms) = await _bridge.probeHealth();
       if (!mounted || !_connected) return;
-      final shouldReconnect = _health.record(ok, ms: ms);
+      final shouldReconnect = _health.record(ok,
+          ms: ms, allowReconnect: _tray?.windowVisible ?? true);
       setState(() {});
       if (shouldReconnect) {
         _showMessage('⚠ 假连接：探活连续失败，自动重连核心…');
@@ -984,7 +994,7 @@ class _HomePageState extends State<HomePage> {
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 8, 8, 16),
               child: Text(
-                'sing-box v1.14.12\nXray v26.12.22\ncnm13 v1.0.0',
+                'sing-box v1.14.12\nXray v26.12.22\ncnm13 v1.0.1',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant),
               ),
@@ -3597,7 +3607,7 @@ class _HomePageState extends State<HomePage> {
               }),
               ListTile(
                 title: const Text('立即检查更新'),
-                subtitle: const Text('当前 v1.0.0'),
+                subtitle: const Text('当前 v1.0.1'),
                 trailing: const Icon(Icons.system_update_outlined),
                 onTap: () => _checkUpdate(),
               ),
@@ -3707,7 +3717,7 @@ class _HomePageState extends State<HomePage> {
               ),
               const SizedBox(height: 8),
               Text(
-                'cnm13 v1.0.0 · 威软科技多核心代理客户端\n'
+                'cnm13 v1.0.1 · 威软科技多核心代理客户端\n'
                 '核心 sing-box（GPL-3.0）+ Xray-core（MPL-2.0，Windows）\n'
                 '不内置节点、不卖节点，请自备订阅或节点链接。',
                 style: TextStyle(

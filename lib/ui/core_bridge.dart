@@ -147,6 +147,9 @@ abstract interface class CoreBridge {
   bool? get selfTestOk;
   Future<void> restoreStaleSystemProxy();
 
+  /// 已连接时复核系统代理仍指向本地端口，被清掉则补回。
+  Future<void> reassertSystemProxy();
+
   /// 连接。[request] 带全部节点与策略/链式/分流设置；
   /// 不传时只用 [node] 单节点生成配置（旧行为兼容）。
   /// 已连接时再次调用即按新设置重连（桌面端先校验新配置，校验不过旧连接保持）。
@@ -300,6 +303,13 @@ class RealCoreBridge implements CoreBridge {
   @override
   Future<void> restoreStaleSystemProxy() async {
     if (Platform.isWindows) await _proxy.restoreStale();
+  }
+
+  @override
+  Future<void> reassertSystemProxy() async {
+    if (Platform.isWindows && _current != null && !_tun) {
+      await _proxy.verifyAndRepair();
+    }
   }
 
   bool get _isDesktop =>

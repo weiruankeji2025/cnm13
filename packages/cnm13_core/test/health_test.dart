@@ -30,6 +30,23 @@ void main() {
       expect(h.state, HealthState.ok);
       expect(h.consecutiveFailures, 0);
     });
+
+    test('藏托盘期间探活失败不触发重连，恢复后清零复探', () {
+      final h = HealthTracker();
+      expect(h.record(true, ms: 167), isFalse);
+      // 隐藏期连续失败（定时器节流误判）绝不拆连接
+      for (var i = 0; i < 5; i++) {
+        expect(h.record(false, allowReconnect: false), isFalse);
+      }
+      h.reset(); // 窗口恢复
+      expect(h.state, HealthState.unknown);
+      expect(h.record(true, ms: 150), isFalse);
+      expect(h.state, HealthState.ok);
+      // 可见状态下真故障仍触发
+      expect(h.record(false), isFalse);
+      expect(h.record(false), isFalse);
+      expect(h.record(false), isTrue);
+    });
   });
 
   group('稳定性配置', () {

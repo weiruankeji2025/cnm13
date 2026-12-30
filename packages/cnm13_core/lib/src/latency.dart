@@ -146,7 +146,11 @@ class HealthTracker {
           : HealthState.down;
 
   /// 记录一次探活结果；返回 true 表示应立即自动重连核心。
-  bool record(bool ok, {int? ms}) {
+  /// [allowReconnect]=false（窗口藏托盘期间）：只记失败不触发重连——
+  /// 隐藏期 Dart 定时器/探活易被系统节流拖超时，误判会把好连接
+  /// 拆掉（v1.0.0 真机：关窗进托盘后代理失效）。恢复窗口后由
+  /// UI reset 并立即复探，真故障在可见状态下仍会触发。
+  bool record(bool ok, {int? ms, bool allowReconnect = true}) {
     if (ok) {
       consecutiveFailures = 0;
       lastProbeMs = ms;
@@ -154,7 +158,7 @@ class HealthTracker {
       return false;
     }
     consecutiveFailures++;
-    if (consecutiveFailures >= 3 && !_reconnectTriggered) {
+    if (allowReconnect && consecutiveFailures >= 3 && !_reconnectTriggered) {
       _reconnectTriggered = true;
       return true;
     }

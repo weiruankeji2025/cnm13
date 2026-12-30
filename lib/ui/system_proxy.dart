@@ -251,6 +251,24 @@ class WindowsSystemProxy {
     await _notify();
   }
 
+  /// 已接管时复核注册表仍指向我们；被外部程序/系统清掉则补写
+  /// （不覆盖原始备份）。窗口从托盘恢复时调用，防「探活通但
+  /// 浏览器直连」——本地代理活着、系统代理没了的假失效。
+  Future<void> verifyAndRepair() async {
+    if (!supported || !_active) return;
+    try {
+      final current = await _read();
+      if (_isOurs(current)) return;
+      // 原始备份保持不变，只补写接管值。
+      if ((current.autoConfigUrl ?? '').contains('127.0.0.1')) return;
+      final override = buildProxyOverride(current.override);
+      await _writeValue('ProxyServer', 'REG_SZ', proxyServer);
+      await _writeValue('ProxyOverride', 'REG_SZ', override);
+      await _writeValue('ProxyEnable', 'REG_DWORD', '1');
+      await _notify();
+    } catch (_) {}
+  }
+
   /// 恢复用户原设置。未接管时无操作（不乱动用户代理）。
   Future<void> restore() async {
     if (!supported || !_active) return;
