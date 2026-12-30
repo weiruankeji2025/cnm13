@@ -1,0 +1,30 @@
+name: import-v103
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 解压 v1.0.3 源码覆盖并提交（排除 workflows）
+        run: |
+          set -euo pipefail
+          test -f cnm13-source-v1.0.3.zip
+          # bot 无 workflows 权限：备份线上 workflows，解压后整体还原，
+          # 源码包内不含任何 workflow 文件，双保险。
+          cp -a .github/workflows /tmp/workflows-backup
+          unzip -o cnm13-source-v1.0.3.zip >/dev/null
+          rm -rf .github/workflows
+          mv /tmp/workflows-backup .github/workflows
+          rm -f cnm13-source-v1.0.3.zip
+          # import-v103.yml 本身在 workflows 内，bot 无权删，保留待清理
+          git config user.name "weiruankeji2025"
+          git config user.email "weiruankeji2025@users.noreply.github.com"
+          git add -A
+          git commit -m "cnm13 v1.0.3"
+          git push
