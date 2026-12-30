@@ -31,31 +31,32 @@ jobs:
             echo "go=false" >> "$GITHUB_OUTPUT"
             echo "非 v1.0.3，跳过发布"
           fi
-      - name: 下载 build 三平台产物
+      - name: 下载 build 产物
         if: steps.gate.outputs.go == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p out
-          for name in cnm13-windows cnm13-android cnm13-ios-unsigned; do
+          for name in cnm13-v1.0.3-windows-x64 cnm13-v1.0.3-windows-setup cnm13-v1.0.3-android; do
             gh run download "${{ github.event.workflow_run.id }}" -n "$name" -D "out/$name"
           done
           find out -type f | sort
-      - name: 整理资产并发布 v1.0.3
+      - name: 整理 6 资产并发布 v1.0.3
         if: steps.gate.outputs.go == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p assets
-          cp "$(find out/cnm13-windows -name '*.zip' | head -1)" assets/cnm13-v1.0.3-windows-x64.zip
-          cp "$(find out/cnm13-android -name '*.apk' | head -1)" assets/cnm13-v1.0.3-android.apk
-          cp "$(find out/cnm13-ios-unsigned -name '*.ipa' | head -1)" assets/cnm13-v1.0.3-ios-unsigned.ipa
+          cp "$(find out/cnm13-v1.0.3-windows-x64 -name '*.zip' | head -1)" assets/cnm13-v1.0.3-windows-x64.zip
+          cp "$(find out/cnm13-v1.0.3-windows-setup -name '*.exe' | head -1)" assets/cnm13-v1.0.3-windows-setup.exe
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            cp "$(find out/cnm13-v1.0.3-android -name "*$abi*.apk" | head -1)" "assets/cnm13-v1.0.3-android-$abi.apk"
+          done
           cp dist/v1.0.3/RELEASE-NOTES.md assets/cnm13-v1.0.3-发布说明.md
-          cp dist/v1.0.3/鸿蒙版说明.md assets/cnm13-v1.0.3-鸿蒙版说明.md
-          cp dist/v1.0.3/SHA256SUMS.txt assets/SHA256SUMS.txt
           ls -la assets
+          test "$(ls assets | wc -l)" -eq 6
           if gh release view v1.0.3 >/dev/null 2>&1; then
             gh release upload v1.0.3 assets/* --clobber
             gh release edit v1.0.3 --title "$TITLE" --notes-file dist/v1.0.3/RELEASE-NOTES.md --latest
