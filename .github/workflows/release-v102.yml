@@ -1,0 +1,47 @@
+name: release-v102
+
+on:
+  workflow_run:
+    workflows: ["build"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 校验版本与说明文件
+        run: |
+          grep -q '^version: 1.0.2+' pubspec.yaml
+          test -s dist/v1.0.2/RELEASE-NOTES.md
+      - name: 下载 build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: artifacts
+      - name: 整理发布资产
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          find artifacts -type f \( -name '*.apk' -o -name '*.exe' -o -name '*.ipa' -o -name '*.hap' -o -name '*.zip' \) -exec cp -v {} release-assets/ \;
+          ls -lh release-assets/
+          test "$(find release-assets -type f | wc -l)" -ge 3
+      - name: 创建 v1.0.2 Release（已存在则跳过）
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view v1.0.2 >/dev/null 2>&1; then
+            echo "v1.0.2 Release 已存在，跳过创建"
+            exit 0
+          fi
+          gh release create v1.0.2 release-assets/* \
+            --title "cnm13 v1.0.2" \
+            --notes-file dist/v1.0.2/RELEASE-NOTES.md \
+            --latest
