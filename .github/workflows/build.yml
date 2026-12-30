@@ -254,7 +254,9 @@ jobs:
           if (-not (Test-Path $iscc)) { throw "找不到 ISCC.exe: $iscc" }
           # Inno Setup 6 默认不带简体中文语言文件,iss 引用它会直接编译失败。
           # 从 jrsoftware 官方仓按固定提交下载并校验 SHA256 后放入 Languages。
-          $isl = Join-Path (Split-Path $iscc -Parent) 'Languages\ChineseSimplified.isl'
+          $islDir = Join-Path (Split-Path $iscc -Parent) 'Languages'
+          New-Item -ItemType Directory -Force $islDir | Out-Null
+          $isl = Join-Path $islDir 'ChineseSimplified.isl'
           if (-not (Test-Path $isl)) {
             Invoke-WebRequest 'https://raw.githubusercontent.com/jrsoftware/issrc/1ae7bf81dc0d2013235dfe4bb0b6f4e4a0b6b25c/Files/Languages/ChineseSimplified.isl' -OutFile $isl
             $islHash = (Get-FileHash $isl -Algorithm SHA256).Hash.ToLower()
