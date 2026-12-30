@@ -1,10 +1,11 @@
 name: release-v102
 
+# v1.0.2 自动发布：build 工作流在 main 成功后，下载该 run 的产物
+# 创建 Release v1.0.2（已存在则补传资产，避免重复发布）。
 on:
   workflow_run:
-    workflows: ["build"]
+    workflows: [build]
     types: [completed]
-  workflow_dispatch:
 
 permissions:
   contents: write
@@ -12,36 +13,44 @@ permissions:
 
 jobs:
   release:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main'
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
-      - name: 校验版本与说明文件
-        run: |
-          grep -q '^version: 1.0.2+' pubspec.yaml
-          test -s dist/v1.0.2/RELEASE-NOTES.md
-      - name: 下载 build artifacts
-        uses: actions/download-artifact@v4
         with:
-          run-id: ${{ github.event.workflow_run.id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          path: artifacts
-      - name: 整理发布资产
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - name: 校验版本并下载 CI 产物
         run: |
           set -euo pipefail
-          mkdir -p release-assets
-          find artifacts -type f \( -name '*.apk' -o -name '*.exe' -o -name '*.ipa' -o -name '*.hap' -o -name '*.zip' \) -exec cp -v {} release-assets/ \;
-          ls -lh release-assets/
-          test "$(find release-assets -type f | wc -l)" -ge 3
-      - name: 创建 v1.0.2 Release（已存在则跳过）
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
+          grep -q '^version: 1.0.2' pubspec.yaml
+          test -f dist/v1.0.2/RELEASE-NOTES.md
           if gh release view v1.0.2 >/dev/null 2>&1; then
-            echo "v1.0.2 Release 已存在，跳过创建"
-            exit 0
+            echo "Release v1.0.2 已存在，补传资产"
+            echo "EXISTS=1" >> "$GITHUB_ENV"
           fi
-          gh release create v1.0.2 release-assets/* \
-            --title "cnm13 v1.0.2" \
-            --notes-file dist/v1.0.2/RELEASE-NOTES.md \
-            --latest
+          rm -rf /tmp/art /tmp/dist && mkdir -p /tmp/art /tmp/dist
+          gh run download ${{ github.event.workflow_run.id }} --dir /tmp/art
+          for f in cnm13-windows-x64.zip cnm13-setup-v1.0.2.exe cnm13-setup-v1.0.2.exe.sha256 cnm13-android-arm64-v8a.apk cnm13-android-armeabi-v7a.apk cnm13-android-x86_64.apk; do
+            src=$(find /tmp/art -name "$f" | head -1)
+            test -n "$src"
+            cp "$src" "/tmp/dist/$f"
+          done
+          ls -lh /tmp/dist
+      - name: 创建 Release v1.0.2
+        run: |
+          set -euo pipefail
+          if [ "${EXISTS:-}" = "1" ]; then
+            gh release upload v1.0.2 /tmp/dist/* --clobber
+            gh release edit v1.0.2 --title "cnm13 v1.0.2 — 关窗保活续命（帮测进行中）" --latest
+          else
+            gh release create v1.0.2 /tmp/dist/* \
+              --target "${{ github.event.workflow_run.head_sha }}" \
+              --title "cnm13 v1.0.2 — 关窗保活续命（帮测进行中）" \
+              --notes-file dist/v1.0.2/RELEASE-NOTES.md \
+              --latest
+          fi
+          gh release view v1.0.2 --json url,assets
