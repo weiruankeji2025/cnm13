@@ -150,6 +150,13 @@ abstract interface class CoreBridge {
   /// 已连接时复核系统代理仍指向本地端口，被清掉则补回。
   Future<void> reassertSystemProxy();
 
+  /// 一键恢复系统代理（设置页按钮），返回结果说明，失败抛错。
+  Future<String> restoreSystemProxyNow();
+
+  /// 最近一次断开/退出恢复系统代理的失败原因（成功为 null），
+  /// 界面必须明示，不能静默留死端口。
+  String? get proxyRestoreError;
+
   /// 连接。[request] 带全部节点与策略/链式/分流设置；
   /// 不传时只用 [node] 单节点生成配置（旧行为兼容）。
   /// 已连接时再次调用即按新设置重连（桌面端先校验新配置，校验不过旧连接保持）。
@@ -299,6 +306,35 @@ class RealCoreBridge implements CoreBridge {
         ),
         port: _mixedPort,
       );
+
+  String? _proxyRestoreError;
+  @override
+  String? get proxyRestoreError => _proxyRestoreError;
+
+  /// 恢复系统代理带一次重试；仍失败记录原因供界面明示。
+  Future<void> _restoreProxyGuarded() async {
+    if (!Platform.isWindows) return;
+    Object? last;
+    for (var i = 0; i < 2; i++) {
+      try {
+        await _proxy.restore();
+        _proxyRestoreError = null;
+        return;
+      } catch (e) {
+        last = e;
+      }
+    }
+    _proxyRestoreError = '系统代理恢复失败：$last。'
+        '浏览器可能仍指向本地死端口，请到设置页点「一键恢复系统代理」重试。';
+  }
+
+  @override
+  Future<String> restoreSystemProxyNow() async {
+    if (!Platform.isWindows) return '当前平台无需恢复系统代理';
+    final msg = await _proxy.forceRestore();
+    _proxyRestoreError = null;
+    return msg;
+  }
 
   @override
   Future<void> restoreStaleSystemProxy() async {
@@ -697,9 +733,7 @@ class RealCoreBridge implements CoreBridge {
     _connectionStatus = null;
     _selfTestOk = null;
     if (Platform.isWindows) {
-      try {
-        await _proxy.restore();
-      } catch (_) {}
+      await _restoreProxyGuarded();
       await _pacServer.stop();
     }
     if (Platform.isAndroid || Platform.isIOS) {
@@ -730,9 +764,7 @@ class RealCoreBridge implements CoreBridge {
     _connectionStatus = null;
     _selfTestOk = null;
     if (Platform.isWindows) {
-      try {
-        await _proxy.restore();
-      } catch (_) {}
+      await _restoreProxyGuarded();
       try {
         await _pacServer.stop();
       } catch (_) {}

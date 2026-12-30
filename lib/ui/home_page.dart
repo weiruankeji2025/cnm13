@@ -353,12 +353,12 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _shutdownGracefully() async {
-    if (_connected) {
-      try {
-        await _bridge.disconnect();
-      } catch (_) {}
-      _connected = false;
-    }
+    // 无条件断开+恢复系统代理：界面状态与实际接管不一致时
+    // 也不能把死端口留给浏览器（v1.0.2）。
+    try {
+      await _bridge.disconnect();
+    } catch (_) {}
+    _connected = false;
     try {
       await widget.onSave();
     } catch (_) {}
@@ -389,7 +389,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _checkUpdate({bool silent = false}) async {
-    final result = await _bridge.checkUpdate('1.0.1');
+    final result = await _bridge.checkUpdate('1.0.2');
     if (!mounted) return;
     if (result == null) {
       if (!silent) _showMessage('已是最新版（或检查更新失败，网络不通时稍后再试）');
@@ -740,6 +740,8 @@ class _HomePageState extends State<HomePage> {
         _resetLiveStats();
         _health.reset();
         setState(() => _connected = false);
+        final restoreError = _bridge.proxyRestoreError;
+        if (restoreError != null) _showError(CoreException(restoreError));
       } else {
         await _bridge.connect(_selectedNode, request: _buildRequest());
         if (!mounted) return;
@@ -994,7 +996,7 @@ class _HomePageState extends State<HomePage> {
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 8, 8, 16),
               child: Text(
-                'sing-box v1.14.12\nXray v26.12.22\ncnm13 v1.0.1',
+                'sing-box v1.14.12\nXray v26.12.22\ncnm13 v1.0.2',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant),
               ),
@@ -3607,7 +3609,7 @@ class _HomePageState extends State<HomePage> {
               }),
               ListTile(
                 title: const Text('立即检查更新'),
-                subtitle: const Text('当前 v1.0.1'),
+                subtitle: const Text('当前 v1.0.2'),
                 trailing: const Icon(Icons.system_update_outlined),
                 onTap: () => _checkUpdate(),
               ),
@@ -3616,6 +3618,19 @@ class _HomePageState extends State<HomePage> {
                 subtitle: const Text('节点连通/系统代理/出口 IP/DNS 自检'),
                 trailing: const Icon(Icons.health_and_safety_outlined),
                 onTap: _runDiagnose,
+              ),
+              ListTile(
+                title: const Text('一键恢复系统代理'),
+                subtitle: const Text('浏览器打不开网页时点此恢复接管前设置'),
+                trailing: const Icon(Icons.settings_backup_restore_outlined),
+                onTap: () async {
+                  try {
+                    final msg = await _bridge.restoreSystemProxyNow();
+                    _showMessage(msg);
+                  } catch (e) {
+                    _showMessage('恢复失败：$e');
+                  }
+                },
               ),
               ListTile(
                 title: const Text('下载测速'),
@@ -3717,7 +3732,7 @@ class _HomePageState extends State<HomePage> {
               ),
               const SizedBox(height: 8),
               Text(
-                'cnm13 v1.0.1 · 威软科技多核心代理客户端\n'
+                'cnm13 v1.0.2 · 威软科技多核心代理客户端\n'
                 '核心 sing-box（GPL-3.0）+ Xray-core（MPL-2.0，Windows）\n'
                 '不内置节点、不卖节点，请自备订阅或节点链接。',
                 style: TextStyle(

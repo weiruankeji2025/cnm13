@@ -98,6 +98,30 @@ String buildProxyOverride(String? current) {
   return entries.join(';');
 }
 
+/// 是否指向本机任意端口的代理服务器（纯函数，可单测）。
+/// 残留匹配不能只认当前设置端口：崩溃后用户改了混合端口，
+/// 旧端口残留仍须认出并恢复（v1.0.2）。
+bool isLocalProxyServer(String? server) {
+  if (server == null) return false;
+  return RegExp(r'(?:^|[=;\s])127\.0\.0\.1:\d{1,5}(?:$|[;\s])')
+      .hasMatch(server.trim());
+}
+
+/// 是否自家 PAC（纯函数）：只认本机 /proxy.pac 路径，
+/// 不误伤别人托管在 127.0.0.1 的其他 PAC。
+bool isOurPacUrl(String? url) {
+  if (url == null) return false;
+  final u = Uri.tryParse(url.trim());
+  return u != null &&
+      u.host == '127.0.0.1' &&
+      u.path.endsWith('/proxy.pac');
+}
+
+/// 当前系统代理是否 cnm13 接管/残留（任意本地端口，纯函数）。
+bool isOurProxyState(SystemProxyState s) =>
+    (s.enable == 1 && isLocalProxyServer(s.server)) ||
+    isOurPacUrl(s.autoConfigUrl);
+
 class WindowsSystemProxy {
   WindowsSystemProxy({required this.backupFile, this.port = 2080});
 
@@ -170,9 +194,7 @@ class WindowsSystemProxy {
     }
   }
 
-  bool _isOurs(SystemProxyState s) =>
-      (s.enable == 1 && (s.server ?? '').contains(proxyServer)) ||
-      (s.autoConfigUrl ?? '').contains('127.0.0.1');
+  bool _isOurs(SystemProxyState s) => isOurProxyState(s);
 
   /// 上次崩溃/强杀遗留：备份还在且系统代理正指向我们时恢复原设置。
   /// 返回 true 表示做过恢复。
@@ -186,9 +208,16 @@ class WindowsSystemProxy {
         backupFile.deleteSync();
         return false;
       }
-      final saved = SystemProxyState.fromJson(
-        jsonDecode(backupFile.readAsStringSync()) as Map<String, dynamic>,
-      );
+      SystemProxyState saved;
+      try {
+        saved = SystemProxyState.fromJson(
+          jsonDecode(backupFile.readAsStringSync()) as Map<String, dynamic>,
+        );
+      } catch (_) {
+        // 备份损坏但代理仍指向死端口：宁可关掉代理恢复上网，
+        // 也不能静默留残留（原设置已不可考，明示走 forceRestore）。
+        saved = const SystemProxyState(enable: 0);
+      }
       await _apply(saved);
       backupFile.deleteSync();
       return true;
@@ -209,9 +238,21 @@ class WindowsSystemProxy {
     backupFile.writeAsStringSync(jsonEncode(current.toJson()));
     // 保留用户原 ProxyOverride 并补本地地址直连，避免回环。
     final override = buildProxyOverride(current.override);
-    await _writeValue('ProxyServer', 'REG_SZ', proxyServer);
-    await _writeValue('ProxyOverride', 'REG_SZ', override);
-    await _writeValue('ProxyEnable', 'REG_DWORD', '1');
+    try {
+      await _writeValue('ProxyServer', 'REG_SZ', proxyServer);
+      await _writeValue('ProxyOverride', 'REG_SZ', override);
+      // 固定代理与 PAC 并存语义含糊：接管期删 PAC（已备份，恢复写回）。
+      await _deleteValue('AutoConfigURL');
+      await _writeValue('ProxyEnable', 'REG_DWORD', '1');
+    } catch (e) {
+      // 事务化：任一步失败立即回滚原设置，不留半接管残留。
+      try {
+        await _apply(current);
+      } catch (_) {}
+      _original = null;
+      if (backupFile.existsSync()) backupFile.deleteSync();
+      rethrow;
+    }
     _active = true;
     await _notify();
   }
@@ -245,8 +286,17 @@ class WindowsSystemProxy {
     _original = current;
     backupFile.parent.createSync(recursive: true);
     backupFile.writeAsStringSync(jsonEncode(current.toJson()));
-    await _writeValue('AutoConfigURL', 'REG_SZ', pacUrl);
-    await _writeValue('ProxyEnable', 'REG_DWORD', '0');
+    try {
+      await _writeValue('AutoConfigURL', 'REG_SZ', pacUrl);
+      await _writeValue('ProxyEnable', 'REG_DWORD', '0');
+    } catch (e) {
+      try {
+        await _apply(current);
+      } catch (_) {}
+      _original = null;
+      if (backupFile.existsSync()) backupFile.deleteSync();
+      rethrow;
+    }
     _active = true;
     await _notify();
   }
@@ -260,7 +310,7 @@ class WindowsSystemProxy {
       final current = await _read();
       if (_isOurs(current)) return;
       // 原始备份保持不变，只补写接管值。
-      if ((current.autoConfigUrl ?? '').contains('127.0.0.1')) return;
+      if (isOurPacUrl(current.autoConfigUrl)) return;
       final override = buildProxyOverride(current.override);
       await _writeValue('ProxyServer', 'REG_SZ', proxyServer);
       await _writeValue('ProxyOverride', 'REG_SZ', override);
@@ -269,20 +319,55 @@ class WindowsSystemProxy {
     } catch (_) {}
   }
 
-  /// 恢复用户原设置。未接管时无操作（不乱动用户代理）。
-  Future<void> restore() async {
-    if (!supported || !_active) return;
-    final original = _original ??
-        (backupFile.existsSync()
-            ? SystemProxyState.fromJson(
-                jsonDecode(backupFile.readAsStringSync())
-                    as Map<String, dynamic>,
-              )
-            : const SystemProxyState(enable: 0));
-    await _apply(original);
+  /// 恢复用户原设置（v1.0.2 无条件保障）：
+  /// 已接管、或未接管但备份还在（半接管/状态不一致）都恢复；
+  /// 无备份且未接管才无操作，不乱动用户代理。
+  /// 恢复失败抛错且保留备份，供界面明示+重试，绝不静默吞。
+  Future<bool> restore() async {
+    if (!supported) return false;
+    if (!_active && _original == null && !backupFile.existsSync()) {
+      return false;
+    }
+    SystemProxyState original;
+    if (_original != null) {
+      original = _original!;
+    } else {
+      try {
+        original = SystemProxyState.fromJson(
+          jsonDecode(backupFile.readAsStringSync()) as Map<String, dynamic>,
+        );
+      } catch (_) {
+        // 备份损坏：当前若仍指向本机死端口则关代理保上网。
+        final current = await _read();
+        if (!_isOurs(current)) {
+          if (backupFile.existsSync()) backupFile.deleteSync();
+          return false;
+        }
+        original = const SystemProxyState(enable: 0);
+      }
+    }
+    await _apply(original); // 失败抛错，备份保留
     _active = false;
     _original = null;
     if (backupFile.existsSync()) backupFile.deleteSync();
+    return true;
+  }
+
+  /// 设置页「一键恢复系统代理」：无论当前状态，
+  /// 有备份按备份恢复；无备份但指向本机端口则关闭代理。
+  /// 返回给用户看的结果说明；失败抛错明示。
+  Future<String> forceRestore() async {
+    if (!supported) return '当前平台无需恢复系统代理';
+    if (_active || _original != null || backupFile.existsSync()) {
+      await restore();
+      return '已恢复接管前的系统代理设置';
+    }
+    final current = await _read();
+    if (_isOurs(current)) {
+      await _apply(const SystemProxyState(enable: 0));
+      return '已关闭指向本机端口的残留系统代理';
+    }
+    return '系统代理未被 cnm13 接管，无需恢复';
   }
 }
 

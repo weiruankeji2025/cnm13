@@ -72,3 +72,30 @@ Filename: "{app}\{#MyAppExeName}"; Description: "立即运行 cnm13"; Flags: now
 ; 卸载只删程序目录，不删 AppData，节点与设置保留
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\logs"
+
+; 卸载恢复系统代理（v1.0.2）：连着卸载/强杀残留时按备份恢复原设置；
+; 无备份但代理指向本机端口则关闭。只动 Internet Settings，不删 AppData。
+[Code]
+procedure RestoreSystemProxyOnUninstall();
+var
+  ResultCode: Integer;
+  Script: String;
+begin
+  Script := '$k=''HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'';'
+    + '$b=Join-Path $env:APPDATA ''cnm13\system-proxy-backup.json'';'
+    + 'function S($n,$v){if($null -eq $v){Remove-ItemProperty $k $n -EA SilentlyContinue}else{Set-ItemProperty $k $n $v}};'
+    + 'if(Test-Path $b){try{$j=Get-Content $b -Raw|ConvertFrom-Json;'
+    + 'S ''ProxyServer'' $j.server;S ''ProxyOverride'' $j.override;S ''AutoConfigURL'' $j.autoConfigUrl;'
+    + '$e=$j.enable;if($null -eq $e){$e=0};Set-ItemProperty $k ProxyEnable ([int]$e) -Type DWord;'
+    + 'Remove-Item $b -Force}catch{}}'
+    + 'else{$s=(Get-ItemProperty $k -EA SilentlyContinue).ProxyServer;'
+    + 'if($s -match ''127\.0\.0\.1:\d+''){Set-ItemProperty $k ProxyEnable 0 -Type DWord}}';
+  Exec('powershell.exe', '-NoProfile -NonInteractive -Command "' + Script + '"',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    RestoreSystemProxyOnUninstall();
+end;
