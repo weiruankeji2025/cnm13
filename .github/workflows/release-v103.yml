@@ -37,22 +37,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir -p out assets
+          mkdir -p out release-assets
           for name in cnm13-android-arm64-v8a cnm13-android-armeabi-v7a cnm13-android-x86_64 cnm13-windows-zip cnm13-windows-setup; do
             gh run download "${{ github.event.workflow_run.id }}" -n "$name" -D "out/$name"
           done
           find out -type f | sort
           for abi in arm64-v8a armeabi-v7a x86_64; do
-            cp "$(find "out/cnm13-android-$abi" -name '*.apk' | head -1)" "assets/cnm13-android-$abi.apk"
+            cp "$(find "out/cnm13-android-$abi" -name '*.apk' | head -1)" "release-assets/cnm13-android-$abi.apk"
           done
-          cp "$(find out/cnm13-windows-zip -name '*.zip' | head -1)" assets/cnm13-windows-x64.zip
-          cp "$(find out/cnm13-windows-setup -name '*.exe' | head -1)" assets/cnm13-setup-v1.0.3.exe
-          cp "$(find out/cnm13-windows-setup -name '*.exe.sha256' | head -1)" assets/cnm13-setup-v1.0.3.exe.sha256
-          ls -la assets
-          test "$(ls assets | wc -l)" -eq 6
+          cp "$(find out/cnm13-windows-zip -name '*.zip' | head -1)" release-assets/cnm13-windows-x64.zip
+          cp "$(find out/cnm13-windows-setup -name '*.exe' | head -1)" release-assets/cnm13-setup-v1.0.3.exe
+          cp "$(find out/cnm13-windows-setup -name '*.exe.sha256' | head -1)" release-assets/cnm13-setup-v1.0.3.exe.sha256
+          ls -la release-assets
+          test "$(ls release-assets | wc -l)" -eq 6
           if gh release view v1.0.3 >/dev/null 2>&1; then
-            gh release upload v1.0.3 assets/* --clobber
+            gh release upload v1.0.3 release-assets/* --clobber
             gh release edit v1.0.3 --title "$TITLE" --notes-file dist/v1.0.3/RELEASE-NOTES.md --latest
           else
-            gh release create v1.0.3 assets/* --title "$TITLE" --notes-file dist/v1.0.3/RELEASE-NOTES.md --latest --target "${{ github.event.workflow_run.head_sha }}"
+            gh release create v1.0.3 release-assets/* --title "$TITLE" --notes-file dist/v1.0.3/RELEASE-NOTES.md --latest --target "${{ github.event.workflow_run.head_sha }}"
           fi
