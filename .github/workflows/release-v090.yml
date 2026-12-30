@@ -1,0 +1,53 @@
+name: release-v090
+
+# v0.9.0 自动发布：build 工作流在 main 成功后，下载该 run 的四包产物
+# 创建 Release v0.9.0（已存在则跳过，避免重复发布）。
+on:
+  workflow_run:
+    workflows: [build]
+    types: [completed]
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - name: 校验版本并下载 CI 产物
+        run: |
+          set -euo pipefail
+          grep -q '^version: 0.9.0' pubspec.yaml
+          test -f dist/v0.9.0/RELEASE-NOTES.md
+          if gh release view v0.9.0 >/dev/null 2>&1; then
+            echo "Release v0.9.0 已存在，跳过"
+            echo "SKIP=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          rm -rf /tmp/art /tmp/dist && mkdir -p /tmp/art /tmp/dist
+          gh run download ${{ github.event.workflow_run.id }} --dir /tmp/art
+          for f in cnm13-windows-x64.zip cnm13-setup-v0.9.0.exe cnm13-setup-v0.9.0.exe.sha256 cnm13-android-arm64-v8a.apk cnm13-android-armeabi-v7a.apk cnm13-android-x86_64.apk; do
+            src=$(find /tmp/art -name "$f" | head -1)
+            test -n "$src"
+            cp "$src" "/tmp/dist/$f"
+          done
+          ls -lh /tmp/dist
+      - name: 创建 Release v0.9.0
+        if: env.SKIP != '1'
+        run: |
+          set -euo pipefail
+          gh release create v0.9.0 /tmp/dist/* \
+            --target "${{ github.event.workflow_run.head_sha }}" \
+            --title "cnm13 v0.9.0 — TUN模式+Windows安装包（招募真机测试）" \
+            --notes-file dist/v0.9.0/RELEASE-NOTES.md \
+            --latest
+          gh release view v0.9.0 --json url,assets
