@@ -1,0 +1,54 @@
+name: release-v100
+on:
+  workflow_run:
+    workflows: [build]
+    types: [completed]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  release:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - name: Guard version and idempotency
+        id: guard
+        run: |
+          grep '^version: 1.0.0' pubspec.yaml
+          test -f dist/v1.0.0/RELEASE-NOTES.md
+          if gh release view v1.0.0 >/dev/null 2>&1; then
+            echo "SKIP=1" >> "$GITHUB_OUTPUT"
+            echo "Release v1.0.0 already exists, SKIP"
+          else
+            echo "SKIP=0" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Download build artifacts
+        if: steps.guard.outputs.SKIP != '1'
+        run: |
+          mkdir -p artifacts release-assets
+          gh run download ${{ github.event.workflow_run.id }} --dir artifacts
+          find artifacts -type f | sort
+      - name: Collect release assets
+        if: steps.guard.outputs.SKIP != '1'
+        run: |
+          set -euo pipefail
+          cp "$(find artifacts -name 'cnm13-windows-x64.zip' | head -n1)" release-assets/
+          cp "$(find artifacts -name 'cnm13-setup-v1.0.0.exe' | head -n1)" release-assets/
+          cp "$(find artifacts -name 'cnm13-setup-v1.0.0.exe.sha256' | head -n1)" release-assets/
+          cp "$(find artifacts -name 'cnm13-android-arm64-v8a.apk' | head -n1)" release-assets/
+          cp "$(find artifacts -name 'cnm13-android-armeabi-v7a.apk' | head -n1)" release-assets/
+          cp "$(find artifacts -name 'cnm13-android-x86_64.apk' | head -n1)" release-assets/
+          ls -lh release-assets
+          test "$(find release-assets -type f | wc -l)" -eq 6
+      - name: Create GitHub Release v1.0.0
+        if: steps.guard.outputs.SKIP != '1'
+        run: |
+          gh release create v1.0.0 release-assets/* \
+            --latest \
+            --title 'cnm13 v1.0.0 — 正式版 四主题+真延迟+稳定性修复' \
+            --notes-file dist/v1.0.0/RELEASE-NOTES.md
