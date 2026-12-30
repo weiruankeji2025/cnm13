@@ -1,9 +1,9 @@
-cnm13 is an open-source multi-core proxy client by WeiRuan Technology, powered by the sing-box core (GPL-3.0).
+cnm13 is an open-source multi-core proxy client by WeiRuan Technology, powered by the sing-box core (GPL-3.0; the Windows build also includes Xray as a second core).
 
 Please note:
 * No nodes are sold and no subscription or server is built in. You must bring your own nodes or subscription link.
 * No data collection: no ads, no analytics, no tracking SDKs. Nodes and subscriptions stay on your device.
-* This is a pre-stable release (0.4.0); Android builds are still being tested on real devices.
+* Current release v1.0.3; Android builds are still being tested on real devices.
 
 Features:
 * Node management: import by link/clipboard, rename, search, sort, dedupe, multi-select batch actions, favorites, QR sharing, node editing
@@ -13,7 +13,7 @@ Features:
 * Custom DNS, inbound port/LAN sharing, sniffing, UDP
 * Logs, one-tap diagnostics, config backup/restore, traffic statistics
 * Protocols: VMess, VLESS, Trojan, Shadowsocks, Hysteria2, TUIC, WireGuard, AnyTLS and more as supported by sing-box (XHTTP/mKCP are Xray-only and report a clear error)
-* Light theme by default, with dark / follow-system options
+* Four switchable themes (A Modern Minimal / B Dark Pro / C Glass / D Rounded + follow-system)
 
 Source and feedback: https://github.com/weiruankeji2025/cnm13
 License: GPL-3.0 (sing-box core credited)

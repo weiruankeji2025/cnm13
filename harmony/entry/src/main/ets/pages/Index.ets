@@ -1,8 +1,9 @@
 /**
  * cnm13 鸿蒙端主界面（骨架，未经 DevEco Studio 编译验证）。
  *
- * 视觉与交互对齐 Flutter 版：默认亮色、可切换亮/深/跟随系统，
- * logo 红色旋形 C+13（图片资产待放入 resources/base/media，
+ * 视觉与交互对齐 Flutter 版：四主题可切换（A 现代极简/B 深色专业/
+ * C 玻璃拟态/D 圆润活泼 + 跟随系统），logo 为 cnm13 专有红色 C 形标志
+ * （图标已放入 resources/base/media/app_icon.png，界面内图片资产待接入，
  * 见 harmony/README.md TODO，此处暂用红色圆形占位并标注）。
  *
  * 已补齐的真实逻辑：节点列表（空状态无假节点）、导入订阅
@@ -445,7 +446,7 @@ struct Index {
     Column() {
       // ---- 顶栏：logo + 名称 ----
       Row() {
-        // TODO: 换真 logo（红色旋形 C+13 放入 media 后用 Image($r(...))）。
+        // TODO: 换真 logo（红色 C 形标志已在 media/app_icon.png，接入后用 Image($r(...)) 替换占位）。
         Text('C13')
           .fontSize(15)
           .fontWeight(FontWeight.Bold)
