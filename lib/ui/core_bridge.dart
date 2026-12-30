@@ -234,7 +234,7 @@ class RealCoreBridge implements CoreBridge {
   /// 订阅拉取等普通请求。
   HttpClient get _httpClient => _httpClientInstance ??= HttpClient()
     ..connectionTimeout = const Duration(seconds: 15)
-    ..userAgent = 'cnm13/0.9.0';
+    ..userAgent = 'cnm13/0.9.1';
 
   // /traffic 流式累计（见 traffic()）。
   StreamSubscription<String>? _trafficSub;
@@ -792,7 +792,7 @@ class RealCoreBridge implements CoreBridge {
               onTimeout: () => throw CoreException('订阅拉取超时（20 秒），检查网络/链接'),
             );
         req.headers.set('User-Agent',
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) cnm13/0.9.0');
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) cnm13/0.9.1');
         req.headers.set('Accept', '*/*');
         final resp = await req.close().timeout(const Duration(seconds: 20),
             onTimeout: () => throw CoreException('订阅拉取超时（20 秒），检查网络/链接'));

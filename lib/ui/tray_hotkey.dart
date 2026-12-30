@@ -239,6 +239,7 @@ class WindowsTrayHotkey with TrayListener, WindowListener {
   int _modeIndex = 0;
   List<String> _modeLabels = const [];
   bool _windowVisible = true;
+  DateTime? _lastTrayClick;
 
   // 热键 isolate（只跑 RegisterHotKey，不碰托盘）。
   Isolate? _hotkeyIsolate;
@@ -363,8 +364,19 @@ class WindowsTrayHotkey with TrayListener, WindowListener {
   // Windows 上永远不触发——托盘点不动的根因。
   @override
   void onTrayIconMouseDown() {
-    trayDiagnosticLog('tray: left click, show window');
-    showWindow();
+    // 单击弹出；500ms 内第二次点击视为双击，隐藏到托盘。
+    // (插件只报单击事件,无双击回调,靠时间间隔判定)
+    final now = DateTime.now();
+    final last = _lastTrayClick;
+    _lastTrayClick = now;
+    if (last != null && now.difference(last).inMilliseconds < 500) {
+      trayDiagnosticLog('tray: double click, hide window');
+      _lastTrayClick = null;
+      hideWindow();
+    } else {
+      trayDiagnosticLog('tray: left click, show window');
+      showWindow();
+    }
   }
 
   @override
