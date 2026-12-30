@@ -6,8 +6,8 @@
 双核心：开源 [sing-box](https://github.com/SagerNet/sing-box)（GPL-3.0，默认）+
 [Xray-core](https://github.com/XTLS/Xray-core)（MPL-2.0，Windows 第二核心，设置里切换），均保留署名。界面与代码为自有实现，不照搬任何现有客户端。
 
-> 状态：**v1.0.0 正式版**（2026-12-30 发布）。四主题可切换、真延迟测试、稳定性修复、托盘双击隐藏、TUN 模式、Windows 安装包、个人中心、Xray 双核心、零知识账号同步。Windows 内置 sing-box+Xray 双子进程、Android libbox+VpnService（只有 sing-box）。
-> 真机验证现状（如实）：托盘**单击弹出已由作者真机确认正常**；托盘双击隐藏、四主题真机效果、真延迟数值、QUIC 阻断后稳定性、TUN、安装包真实安装**均待真机复测，招募帮测**，反馈请提 GitHub Issue。
+> 状态：**v1.0.3 最新版**（2026-12-30）。在 v1.0.0 正式版（四主题可切换、真延迟测试、稳定性修复、托盘双击隐藏、TUN 模式、Windows 安装包、个人中心、Xray 双核心、零知识账号同步）基础上，v1.0.1 修托盘保活、v1.0.2 加系统代理恢复保障、v1.0.3 全端换 cnm13 专有红色 C 形标志图标。Windows 内置 sing-box+Xray 双子进程、Android libbox+VpnService（只有 sing-box）。
+> 真机验证现状（如实）：托盘**单击弹出已由作者真机确认正常**；托盘双击隐藏、关窗进托盘保活、四主题真机效果、真延迟数值、QUIC 阻断后稳定性、TUN、安装包真实安装、新图标显示、系统代理恢复（强杀后重开/连着卸载/一键恢复）**均待真机复测，招募帮测**，反馈请提 GitHub Issue。
 > 鸿蒙「卓易通」兼容说明：卓易通是鸿蒙上的安卓兼容容器，可尝试装 cnm13 安卓 arm64 包；据用户反馈，容器内 VPN 大概率只覆盖容器里的安卓应用，鸿蒙原生应用不走隧道。cnm13 安卓版真机与卓易通均未实测，不要当已验证可用；鸿蒙原生应用需等鸿蒙原生版（待华为开发者账号与 VPN 权限审核）。
 > 帮测反馈欢迎提 Issue；测通或出问题都请说明系统版本、核心（sing-box/Xray）、模式（系统代理/TUN）。
 
@@ -22,12 +22,13 @@
 | **C 玻璃拟态** | **D 圆润活泼** |
 | ![C 玻璃拟态](docs/screenshots/design-C.png) | ![D 圆润活泼](docs/screenshots/design-D.png) |
 
-## 下载（v1.0.0）
+## 下载（最新版 v1.0.3）
 
-- 发布页：https://github.com/weiruankeji2025/cnm13/releases/tag/v1.0.0
-- Windows 安装包：https://github.com/weiruankeji2025/cnm13/releases/download/v1.0.0/cnm13-setup-v1.0.0.exe
-- Windows 绿色包：https://github.com/weiruankeji2025/cnm13/releases/download/v1.0.0/cnm13-windows-x64.zip
-- Android arm64：https://github.com/weiruankeji2025/cnm13/releases/download/v1.0.0/cnm13-android-arm64-v8a.apk （另有 armeabi-v7a / x86_64）
+- 最新发布页：https://github.com/weiruankeji2025/cnm13/releases/latest
+- v1.0.3 发布页：https://github.com/weiruankeji2025/cnm13/releases/tag/v1.0.3
+- Windows 安装包：https://github.com/weiruankeji2025/cnm13/releases/download/v1.0.3/cnm13-setup-v1.0.3.exe
+- Windows 绿色包：https://github.com/weiruankeji2025/cnm13/releases/download/v1.0.3/cnm13-windows-x64.zip
+- Android arm64：https://github.com/weiruankeji2025/cnm13/releases/download/v1.0.3/cnm13-android-arm64-v8a.apk （另有 armeabi-v7a / x86_64）
 
 > **未签名说明**：SignPath Foundation 免费签名申请已于 2026-12-30 被拒
 > （理由：项目公开信任/可见度信号不足，待知名度提升后可重申），
@@ -47,10 +48,34 @@
   每 20 秒经代理探活，连接卡显示真连通/不稳定/假连接，连续失败 3 次
   自动重连核心，仍失败提示切节点，不再静默假连接。
 
+## v1.0.3 新图标 / v1.0.2 代理恢复 / v1.0.1 托盘保活
+
+- **新图标（v1.0.3）**：Windows exe/桌面快捷方式/托盘/安装包、
+  安卓桌面图标（含自适应图标）全部换为 cnm13 专有红色 C 形标志
+  （`assets/logo.png` / `assets/logo.ico`）。此前 CI `flutter create`
+  生成脚手架后默认 Flutter 图标未被覆盖，是我们的疏忽，本版已修。
+- **系统代理恢复保障（v1.0.2，合并进 v1.0.3）**：连接时 cnm13 接管
+  Windows 系统代理（IE 代理），火绒等安全软件报「IE 代理配置错误」
+  属正常接管、不要点其修复（会取消代理）；断开/退出无条件恢复原
+  代理设置，恢复失败重试一次、仍失败弹窗明示，设置页有
+  「一键恢复系统代理」按钮。接管事务化（写注册表失败立即回滚）、
+  残留匹配任意 127.0.0.1 端口、PAC 只认自家 `/proxy.pac`、
+  备份损坏时关闭死端口代理保上网；卸载时自动按备份恢复系统代理，
+  不删 `%APPDATA%\cnm13` 用户数据。强杀/崩溃后重新打开 cnm13
+  会自动恢复残留代理。
+- **托盘保活（v1.0.1）**：修复关窗进托盘后浏览器失效
+  （ERR_CONNECTION_RESET）。根因是藏托盘时 EmptyWorkingSet 把
+  Dart VM 工作集整页出，探活被拖超时误判假连接、自动重连拆掉
+  好连接；现藏托盘只 hide（同 Clash Verge/v2rayN），隐藏期间
+  探活失败不触发自动重连，窗口恢复时清零探活立即复探并复核
+  系统代理、被清掉自动补回。
+
 ## 托盘 / TUN / 安装包
 
 - 托盘：单击弹出（作者真机已确认）、500ms 内第二次点击判定双击隐藏到托盘
-  （待复测）、右键菜单、单实例唤醒、全局热键 Ctrl+Shift+P 开关代理。
+  （待复测）、右键菜单、单实例唤醒、全局热键 Ctrl+Shift+P 开关代理；
+  关窗进托盘保活（v1.0.1，只 hide 不 trim 工作集，隐藏期探活失败
+  不拆连接，待复测：连接后关窗等 2 分钟浏览器应持续可用）。
 - TUN 模式（sing-box，需管理员提权）：auto_route 全流量 + DNS 劫持防泄漏，
   与系统代理互斥，失败回滚停核心撤路由恢复代理；Xray+TUN 拦截提示。
   **未真机验证**，招募帮测（UAC 提权/全流量/DNS/断开恢复/共存）。
@@ -67,7 +92,10 @@
 - [x] 鸿蒙 ArkTS 工程骨架（未编译验证）
 - [x] sing-box 核心接入：Windows 内置 exe 子进程、Android libbox+VpnService（CI 构建 libbox AAR）
 - [x] 连接/流量/测延迟/订阅导入接真实核心接口，失败弹窗显示原因
-- [ ] 真机复测：托盘双击隐藏/四主题/真延迟/QUIC 稳定性/TUN/安装包（招募帮测中）
+- [x] 托盘保活（v1.0.1）：藏托盘只 hide、隐藏期探活不重连、恢复复探+复核系统代理
+- [x] 系统代理恢复保障（v1.0.2）：退出无条件恢复/一键恢复/事务化回滚/卸载自动恢复
+- [x] 专有图标（v1.0.3）：Windows exe/快捷方式/托盘/安装包、安卓桌面（含自适应）红色 C 形标志
+- [ ] 真机复测：托盘双击隐藏/托盘保活/四主题/真延迟/QUIC 稳定性/TUN/安装包/新图标/代理恢复（招募帮测中）
 - [x] 策略组（urltest 自动选优/selector 手动切换）、链式代理两跳（detour）、自定义分流规则（域名/IP→直连/代理/拦截）、本地持久化
 - [x] Android 分架构 APK（arm64-v8a/armeabi-v7a/x86_64 分包）
 - [x] iOS NetworkExtension 骨架代码、鸿蒙 ArkTS 页面与核心对接代码（均未编译，待开发者账号/权限审核）
@@ -110,7 +138,7 @@ android-src/              Android VpnService+libbox 原创 Kotlin 代码（CI �
 packages/cnm13_core/      核心逻辑 Dart 包（解析/配置生成/测延迟，含单元测试）
 harmony/                  鸿蒙 ArkTS 骨架
 docs/                     架构与构建说明
-assets/logo.png           Logo（红色旋形 C+13）
+assets/logo.png           Logo（红色 C 形标志）
 docs/screenshots/         界面效果图（README 预览，非真机截图）
 dist/ROADMAP.md           完善路线图
 ```

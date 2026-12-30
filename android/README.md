@@ -26,6 +26,6 @@ flutter build apk --release
   第一期 UI 骨架不含任何 VPN 权限声明，不要据此宣称可代理。
 - Release 签名 keystore 不要提交进仓库；上架/分发前再定签名与
   `versionCode/versionName` 策略。
-- 应用图标：用 `assets/logo.png`（红色旋形 C+13）生成各密度
+- 应用图标：用 `assets/logo.png`（红色 C 形标志）生成各密度
   mipmap，生成后真机核对不要裁切。
 - 本机当前无 Flutter SDK，以上命令未在本机执行、未验证构建。
