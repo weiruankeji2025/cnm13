@@ -45,11 +45,11 @@ jobs:
           set -euo pipefail
           if [ "${EXISTS:-}" = "1" ]; then
             gh release upload v1.0.2 /tmp/dist/* --clobber
-            gh release edit v1.0.2 --title "cnm13 v1.0.2 — 关窗保活续命（帮测进行中）" --latest
+            gh release edit v1.0.2 --title "cnm13 v1.0.2 — 系统代理恢复保障（招募帮测）" --latest
           else
             gh release create v1.0.2 /tmp/dist/* \
               --target "${{ github.event.workflow_run.head_sha }}" \
-              --title "cnm13 v1.0.2 — 关窗保活续命（帮测进行中）" \
+              --title "cnm13 v1.0.2 — 系统代理恢复保障（招募帮测）" \
               --notes-file dist/v1.0.2/RELEASE-NOTES.md \
               --latest
           fi
