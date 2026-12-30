@@ -11,6 +11,9 @@ on:
 # 生成平台脚手架，生成前备份、生成后恢复手写的 lib/、pubspec.yaml、
 # README.md，避免模板覆盖。
 # v0.2.0 起：Windows 包内置 sing-box 官方二进制子进程；
+# v0.8.0 起：Windows 包再内置 Xray-core 官方二进制（双核心，设置切换），
+# 固定 v26.12.22 并校验 SHA256（与官方 .dgst 核对一致）后才打包，
+# geoip/geosite 数据文件随包（绕过大陆/规则模式路由需要）。
 # Android 包内置 libbox + VpnService（见 android-src/）。
 # 核心 sing-box GPL-3.0，固定版本并校验 SHA256 后才打包。
 # v0.3.0 起：Android 按 ABI 分包（--split-per-abi），不再出全架构
@@ -165,7 +168,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    name: Windows (release zip)
+    name: Windows (release zip + setup)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -198,7 +201,25 @@ jobs:
           $dst = 'build/windows/x64/runner/Release'
           Copy-Item "$src/sing-box.exe" $dst
           Copy-Item "$src/libcronet.dll" $dst
+          # TUN 模式必需：wintun.dll 与 sing-box.exe 同目录随包，
+          # 缺了 TUN 必失败，宁可构建报错也不发残包。
+          if (-not (Test-Path "$src/wintun.dll")) { Get-ChildItem $src; throw 'sing-box 官方包缺 wintun.dll，TUN 无法工作' }
+          Copy-Item "$src/wintun.dll" $dst
           Copy-Item "$src/LICENSE" "$dst/SING-BOX-LICENSE"
+      - name: 内置 Xray 核心（官方 v26.12.22，校验 SHA256）
+        shell: pwsh
+        run: |
+          $url = 'https://github.com/XTLS/Xray-core/releases/download/v26.12.22/Xray-windows-64.zip'
+          Invoke-WebRequest $url -OutFile xray.zip
+          $hash = (Get-FileHash xray.zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne '911102b2e68f91e38c44a54081657c25c586a1f4119a809b68e24c2e382a369d') { throw "Xray SHA256 mismatch: $hash" }
+          Expand-Archive xray.zip -DestinationPath xray-extract
+          $dst = 'build/windows/x64/runner/Release'
+          Copy-Item 'xray-extract/xray.exe' $dst
+          Copy-Item 'xray-extract/geoip.dat' $dst
+          Copy-Item 'xray-extract/geosite.dat' $dst
+          Copy-Item 'xray-extract/LICENSE' "$dst/XRAY-LICENSE"
+          & "$dst/xray.exe" version
       - name: 打包 zip
         shell: pwsh
         run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath cnm13-windows-x64.zip
@@ -207,35 +228,72 @@ jobs:
           name: cnm13-windows-zip
           path: cnm13-windows-x64.zip
           if-no-files-found: error
-      - name: 内置 Xray 双核心 v26.12.22（官方下载 + SHA256 校验）并重新打包
+      # 安装包与 zip 并列: 同一份 Release 目录,Inno Setup 6 打包。
+      # windows-latest 镜像预装 Inno Setup 6(ISCC 在 PATH 或 Program Files (x86)),
+      # 找不到才 choco 兜底。当前未签名(SignPath 审核中),iss 里 SignTool
+      # 保持注释,获批后再启用,禁止假装已签名。
+      - name: 构建 Inno Setup 安装包（未签名）
         shell: pwsh
         run: |
-          $ErrorActionPreference='Stop'
-          $ver='v26.12.22'
-          $base="https://github.com/XTLS/Xray-core/releases/download/$ver"
-          Invoke-WebRequest "$base/Xray-windows-64.zip" -OutFile xray.zip
-          Invoke-WebRequest "$base/Xray-windows-64.zip.dgst" -OutFile xray.zip.dgst
-          Get-Content xray.zip.dgst
-          $dgst = Get-Content xray.zip.dgst -Raw
-          if ($dgst -notmatch 'SHA2-256=\s*([0-9a-fA-F]{64})') { throw 'dgst SHA256 not found' }
-          $expected=$Matches[1].ToLower()
-          $actual=(Get-FileHash xray.zip -Algorithm SHA256).Hash.ToLower()
-          Write-Host "expected $expected"
-          Write-Host "actual   $actual"
-          if ($actual -ne $expected) { throw 'Xray SHA256 mismatch' }
-          Expand-Archive xray.zip -DestinationPath xray-extract -Force
-          Get-ChildItem xray-extract
-          $dst='build/windows/x64/runner/Release'
-          Copy-Item xray-extract/xray.exe $dst -Force
-          Copy-Item xray-extract/geoip.dat $dst -Force
-          Copy-Item xray-extract/geosite.dat $dst -Force
-          if (Test-Path xray-extract/LICENSE) { Copy-Item xray-extract/LICENSE "$dst/XRAY-LICENSE.txt" -Force }
-          Get-ChildItem $dst | Select-Object Name,Length
-          if (Test-Path cnm13-windows.zip) { Remove-Item cnm13-windows.zip }
-          Compress-Archive -Path "$dst/*" -DestinationPath cnm13-windows-x64.zip -Force
-          Get-Item cnm13-windows-x64.zip | Select-Object Name,Length
+          $ErrorActionPreference = 'Stop'
+          $ver = (Select-String -Path pubspec.yaml -Pattern '^version:\s*([0-9]+\.[0-9]+\.[0-9]+)').Matches[0].Groups[1].Value
+          if (-not $ver) { throw 'pubspec.yaml 解析不到版本号' }
+          Write-Host "安装包版本: $ver"
+          $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          if (-not (Test-Path $iscc)) { throw "找不到 ISCC.exe: $iscc" }
+          # Inno Setup 6 默认不带简体中文语言文件,iss 引用它会直接编译失败。
+          # 从 jrsoftware 官方仓按固定提交下载并校验 SHA256 后放入 Languages。
+          $isl = Join-Path (Split-Path $iscc -Parent) 'Languages\ChineseSimplified.isl'
+          if (-not (Test-Path $isl)) {
+            Invoke-WebRequest 'https://raw.githubusercontent.com/jrsoftware/issrc/1ae7bf81dc0d2013235dfe4bb0b6f4e4a0b6b25c/Files/Languages/ChineseSimplified.isl' -OutFile $isl
+            $islHash = (Get-FileHash $isl -Algorithm SHA256).Hash.ToLower()
+            if ($islHash -ne 'e0b0b350e2245f3c5e65586dfe43d574f6e7f06f2261149aba284954b3fc9a8d') { throw "ChineseSimplified.isl SHA256 mismatch: $islHash" }
+          }
+          $src = (Resolve-Path 'build/windows/x64/runner/Release').Path
+          New-Item -ItemType Directory -Force dist-setup | Out-Null
+          $out = (Resolve-Path 'dist-setup').Path
+          & $iscc "/DMyAppVersion=$ver" "/DSourceDir=$src" "/DOutputDir=$out" dist\signing\cnm13.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC 失败,退出码 $LASTEXITCODE" }
+          $setup = "dist-setup/cnm13-setup-v$ver.exe"
+          if (-not (Test-Path $setup)) { throw "安装包产物缺失: $setup"; Get-ChildItem dist-setup }
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          "$hash  cnm13-setup-v$ver.exe" | Set-Content "$setup.sha256" -Encoding ascii
+          Get-ChildItem dist-setup | Format-Table Name, Length
+          "SETUP_VERSION=$ver" >> $env:GITHUB_ENV
+      # 静默装卸冒烟: 装到临时目录核 exe+双核心齐全,预置 %APPDATA%\cnm13
+      # 哨兵文件,卸载后哨兵必须还在(升级/卸载不碰用户数据),程序目录必须删净。
+      - name: 安装包静默装卸冒烟（验 AppData 不被碰）
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Resolve-Path "dist-setup/cnm13-setup-v$env:SETUP_VERSION.exe").Path
+          $dir = Join-Path $env:RUNNER_TEMP 'cnm13-install-test'
+          $dataDir = Join-Path $env:APPDATA 'cnm13'
+          New-Item -ItemType Directory -Force $dataDir | Out-Null
+          $sentinel = Join-Path $dataDir 'installer-smoke-sentinel.txt'
+          'keep-me' | Set-Content $sentinel -Encoding ascii
+          $p = Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$dir" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "静默安装失败,退出码 $($p.ExitCode)" }
+          foreach ($f in 'cnm13.exe','sing-box.exe','xray.exe','wintun.dll','geoip.dat','geosite.dat','unins000.exe') {
+            if (-not (Test-Path (Join-Path $dir $f))) { throw "安装后缺文件: $f" }
+          }
+          $unins = Join-Path $dir 'unins000.exe'
+          $p = Start-Process $unins -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "静默卸载失败,退出码 $($p.ExitCode)" }
+          Start-Sleep -Seconds 3
+          if (Test-Path (Join-Path $dir 'cnm13.exe')) { throw '卸载后程序文件残留' }
+          if (-not (Test-Path $sentinel)) { throw '卸载误删了 %APPDATA%\cnm13 用户数据!' }
+          Remove-Item $sentinel -Force
+          Write-Host '装卸冒烟通过: 文件齐全,卸载删净程序,AppData 数据保留'
       - uses: actions/upload-artifact@v4
         with:
-          name: cnm13-windows-zip
-          path: cnm13-windows-x64.zip
-          overwrite: true
+          name: cnm13-windows-setup
+          path: |
+            dist-setup/cnm13-setup-v*.exe
+            dist-setup/cnm13-setup-v*.exe.sha256
+          if-no-files-found: error
