@@ -26,8 +26,8 @@ void main() {
   }
 
   for (final size in [const Size(1200, 800), const Size(390, 780)]) {
-    for (final dark in [false, true]) {
-      testWidgets('home ${size.width} dark=$dark', (tester) async {
+    for (final style in core.AppThemeStyle.values) {
+      testWidgets('home ${size.width} theme=${style.name}', (tester) async {
         tester.view.physicalSize = size;
         tester.view.devicePixelRatio = 1.0;
         addTearDown(tester.view.reset);
@@ -37,12 +37,14 @@ void main() {
           'test',
         );
         await tester.pumpWidget(MaterialApp(
-          theme: AppTheme.light(),
-          darkTheme: AppTheme.dark(),
-          themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+          theme: AppTheme.of(style),
+          darkTheme: AppTheme.of(style, systemDark: true),
+          themeMode: style == core.AppThemeStyle.system
+              ? ThemeMode.system
+              : (style.isDark ? ThemeMode.dark : ThemeMode.light),
           home: HomePage(
-            themeMode: dark ? ThemeMode.dark : ThemeMode.light,
-            onThemeModeChanged: (_) {},
+            themeStyle: style,
+            onThemeStyleChanged: (_) {},
             state: fakeState(),
             storage: storage,
             onSave: () async {},

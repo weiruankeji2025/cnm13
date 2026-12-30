@@ -63,6 +63,7 @@ Map<String, dynamic> buildSyncPayload(AppState state, {int? nowMs}) {
     'customNodeNames': state.customNodeNames,
     'settings': syncableSettings(state.settings),
     'themeMode': state.themeMode.name,
+    'themeStyle': state.themeStyle.name,
     'mode': state.mode.name,
     'groups': [for (final g in state.groups) g.toJson()],
     'customRules': [for (final r in state.customRules) r.toJson()],
@@ -228,8 +229,10 @@ MergeReport mergeSyncPayload(
       applySyncableSettings(
           local.settings, (remote['settings'] as Map).cast<String, dynamic>());
     }
-    local.themeMode =
-        AppThemeMode.values.asNameMap()[remote['themeMode']] ?? local.themeMode;
+    // 主题随设置整段 LWW；远端旧版无 themeStyle 时按其 themeMode 迁移。
+    local.setThemeStyle(AppThemeStyleX.parse(remote['themeStyle'],
+        legacy: AppThemeMode.values.asNameMap()[remote['themeMode']] ??
+            local.themeMode));
     local.mode = ProxyMode.values.asNameMap()[remote['mode']] ?? local.mode;
     final groups = <StrategyGroup>[];
     for (final raw in (remote['groups'] as List? ?? const [])) {

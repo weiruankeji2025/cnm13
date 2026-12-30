@@ -73,13 +73,19 @@ class NodeItem {
     required this.protocol,
     required this.address,
     this.latencyMs,
+    this.realLatencyMs,
     this.coreNode,
   });
 
   final String name;
   final String protocol;
   final String address;
+
+  /// TCP 延迟（直连服务器端口）。
   final int? latencyMs;
+
+  /// 真延迟（经节点代理 generate_204）；null=未测/测不到。
+  final int? realLatencyMs;
 
   /// 真实节点（订阅/链接解析而来）。
   final core.ProxyNode? coreNode;
@@ -89,6 +95,16 @@ class NodeItem {
         protocol: protocol,
         address: address,
         latencyMs: ms,
+        realLatencyMs: realLatencyMs,
+        coreNode: coreNode,
+      );
+
+  NodeItem withRealLatency(int? ms) => NodeItem(
+        name: name,
+        protocol: protocol,
+        address: address,
+        latencyMs: latencyMs,
+        realLatencyMs: ms,
         coreNode: coreNode,
       );
 
@@ -97,6 +113,7 @@ class NodeItem {
         protocol: protocol,
         address: address,
         latencyMs: latencyMs,
+        realLatencyMs: realLatencyMs,
         coreNode: coreNode,
       );
 
@@ -106,6 +123,7 @@ class NodeItem {
         protocol: n.protocol.name,
         address: '${n.server}:${n.port}',
         latencyMs: n.latencyMs,
+        realLatencyMs: n.realLatencyMs,
         coreNode: n,
       );
 }
@@ -156,6 +174,13 @@ abstract interface class CoreBridge {
   /// 真连接延迟（Clash API 对 outbound 做 urltest 式探测）；
   /// 未连接返回 null 并在 [connectionStatus] 说明。
   Future<int?> testRealLatency(NodeItem node);
+
+  /// 全部节点真延迟（限并发，经各 outbound 探测 generate_204）；
+  /// 需已连接，未连接/超时节点 realLatencyMs=null 明示失败。
+  Future<List<NodeItem>> testAllRealLatency(List<NodeItem> nodes);
+
+  /// 连接健康探活：经本地代理请求 generate_204，返回 (是否通, 毫秒)。
+  Future<(bool, int?)> probeHealth();
 
   /// 下载测速（经代理拉测速文件算 Mbps）；未连接抛 CoreException。
   Future<double> speedTestMbps();
@@ -234,7 +259,7 @@ class RealCoreBridge implements CoreBridge {
   /// 订阅拉取等普通请求。
   HttpClient get _httpClient => _httpClientInstance ??= HttpClient()
     ..connectionTimeout = const Duration(seconds: 15)
-    ..userAgent = 'cnm13/0.9.1';
+    ..userAgent = 'cnm13/1.0.0';
 
   // /traffic 流式累计（见 traffic()）。
   StreamSubscription<String>? _trafficSub;
@@ -593,10 +618,7 @@ class RealCoreBridge implements CoreBridge {
   /// 经本地 mixed 代理真请求外网（generate_204），不经代理的
   /// 直连结果不算数。两个目标任一通即通过。
   Future<(bool, String)> _selfTest() async {
-    const targets = [
-      'https://www.gstatic.com/generate_204',
-      'https://cp.cloudflare.com/generate_204',
-    ];
+    const targets = core.realLatencyTargets;
     Object? lastError;
     for (final target in targets) {
       final sw = Stopwatch()..start();
@@ -627,6 +649,15 @@ class RealCoreBridge implements CoreBridge {
     } catch (_) {
       return (false, '本地代理端口 $_mixedPort 未监听，核心可能已退出');
     }
+  }
+
+  @override
+  Future<(bool, int?)> probeHealth() async {
+    if (_current == null) return (false, null);
+    final (ok, detail) = await _selfTest();
+    _selfTestOk = ok;
+    final ms = int.tryParse(detail.replaceAll('ms', ''));
+    return (ok, ok ? ms : null);
   }
 
   Future<String?> _clashVersion() async {
@@ -792,7 +823,7 @@ class RealCoreBridge implements CoreBridge {
               onTimeout: () => throw CoreException('订阅拉取超时（20 秒），检查网络/链接'),
             );
         req.headers.set('User-Agent',
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) cnm13/0.9.1');
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) cnm13/1.0.0');
         req.headers.set('Accept', '*/*');
         final resp = await req.close().timeout(const Duration(seconds: 20),
             onTimeout: () => throw CoreException('订阅拉取超时（20 秒），检查网络/链接'));
@@ -1020,7 +1051,7 @@ class RealCoreBridge implements CoreBridge {
       final sw = Stopwatch()..start();
       try {
         final req = await _proxyClient
-            .getUrl(Uri.parse('https://www.gstatic.com/generate_204'))
+            .getUrl(Uri.parse(core.realLatencyTargets.first))
             .timeout(const Duration(seconds: 8));
         final resp = await req.close().timeout(const Duration(seconds: 8));
         await resp.drain<void>();
@@ -1045,6 +1076,28 @@ class RealCoreBridge implements CoreBridge {
     } catch (_) {
       return null;
     }
+  }
+
+  @override
+  Future<List<NodeItem>> testAllRealLatency(List<NodeItem> nodes) async {
+    // 限并发 4：真延迟要经每个 outbound 建连探测，并发太高
+    // 会把节点/本地连接打满反而测不准（v2rayN 同理限并发）。
+    final results = List<NodeItem?>.filled(nodes.length, null);
+    var next = 0;
+    Future<void> worker() async {
+      while (next < nodes.length) {
+        final index = next++;
+        final ms = await testRealLatency(nodes[index]);
+        nodes[index].coreNode?.realLatencyMs = ms;
+        results[index] = nodes[index].withRealLatency(ms);
+      }
+    }
+
+    final workers = nodes.length < 4 ? nodes.length : 4;
+    if (workers > 0) {
+      await Future.wait(List.generate(workers, (_) => worker()));
+    }
+    return [for (var i = 0; i < nodes.length; i++) results[i]!];
   }
 
   @override

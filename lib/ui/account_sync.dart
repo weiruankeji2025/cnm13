@@ -925,7 +925,7 @@ class AccountSyncCard extends StatelessWidget {
           ..subscriptions = state.subscriptions
           ..customNodeNames = state.customNodeNames
           ..settings = state.settings
-          ..themeMode = state.themeMode
+          ..setThemeStyle(state.themeStyle)
           ..mode = state.mode
           ..groups = state.groups
           ..customRules = state.customRules

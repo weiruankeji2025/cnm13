@@ -60,7 +60,7 @@ class ConfigOptions {
       // 日志 IO 本身拖慢系统；排障时上层可传 'info'/'debug'。
       this.logLevel = 'warn',
       this.clashApiPort = 9090,
-      this.tcpFastOpen = true,
+      this.tcpFastOpen = false,
       this.multiplex = false,
       this.cacheFilePath});
 }
@@ -162,6 +162,12 @@ Map<String, dynamic> generateSingBoxConfig(
         'sniffer': ['tls', 'http', 'quic']
       },
     if (!options.udpEnabled) {'network': 'udp', 'outbound': 'block'},
+    // 阻断 QUIC（UDP/443）强制浏览器回退 TCP 走代理：系统代理是
+    // HTTP 代理不承载 UDP，Chrome 的 HTTP/3 会绕过代理直连被墙
+    // 长时间空白加载（google.com 打不开典型症状），成熟客户端
+    // （Clash 系）普遍默认 block quic。直连模式不拦。
+    if (options.udpEnabled && mode != ProxyMode.direct)
+      {'network': 'udp', 'port': 443, 'outbound': 'block'},
     // TUN 下劫持全部 53 端口 DNS 进核心解析器（sing-box 官方
     // hijack-dns action）：系统 DNS 没被改指向时查询也会进 TUN，
     // 不劫持就会以 UDP 打到代理 outbound 被丢、整机解析全挂

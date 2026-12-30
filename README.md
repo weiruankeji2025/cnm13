@@ -2,11 +2,11 @@
 
 # cnm13
 
-威软科技多核心代理客户端。四端一致（Windows / Android / iOS / 鸿蒙），默认亮色主题（E 卡片网格风：图标导航+状态卡+节点卡片网格），深色为 H 品牌红黑风，可切换亮色/深色/跟随系统并记住选择。
+威软科技多核心代理客户端。四端一致（Windows / Android / iOS / 鸿蒙），四主题可切换（v1.0.0）：A 现代极简（亮）/ B 深色专业仪表盘 / C 玻璃拟态蓝紫 / D 圆润活泼（亮）+ 跟随系统（亮=A、深=B），记住选择并随账号同步；旧亮/深设置自动迁移为 A/B。
 双核心：开源 [sing-box](https://github.com/SagerNet/sing-box)（GPL-3.0，默认）+
 [Xray-core](https://github.com/XTLS/Xray-core)（MPL-2.0，Windows 第二核心，设置里切换），均保留署名。界面与代码为自有实现，不照搬任何现有客户端。
 
-> 状态：v0.9.1（托盘双击隐藏修复，用户真机确认单击弹出正常；TUN 模式 + Windows 安装包仍未真机验证、招募帮测，单测 173/173、UI 11/11；含个人中心/Xray 双核心/零知识同步）。Windows 内置 sing-box+Xray 双子进程、Android libbox+VpnService（只有 sing-box）；后续完善路线图见 dist/ROADMAP.md。
+> 状态：v1.0.0（四主题 A/B/C/D+跟随系统全部纳入可切换，含托盘双击隐藏修复；四主题/TUN/安装包真机效果待复测、招募帮测；含个人中心/Xray 双核心/零知识同步）。Windows 内置 sing-box+Xray 双子进程、Android libbox+VpnService（只有 sing-box）；后续完善路线图见 dist/ROADMAP.md。
 > 鸿蒙「卓易通」兼容说明：卓易通是鸿蒙上的安卓兼容容器，可尝试装 cnm13 安卓 arm64 包；据用户反馈，容器内 VPN 大概率只覆盖容器里的安卓应用，鸿蒙原生应用不走隧道。cnm13 安卓版真机与卓易通均未实测，不要当已验证可用；鸿蒙原生应用需等鸿蒙原生版（待华为开发者账号与 VPN 权限审核）。
 > 真实订阅节点连通与真机 VPN 待用户复测，不要当稳定版日常用。
 
@@ -25,7 +25,7 @@
 - [x] 协议：VMess / VLESS（含 Reality）/ Shadowsocks / Trojan / Hysteria2 / TUIC / WireGuard / SOCKS / HTTP
 - [x] sing-box 配置生成：四模式（全局 / 绕过大陆 / 规则 / 直连）、TUN 可选、DNS、规则集
 - [x] 节点模型增删改、延迟分级与 TCP 测延迟接口
-- [x] Flutter UI：E 卡片网格亮色+H 红黑深色、亮/深/跟随系统、节点卡片、连接状态、四模式切换（v0.5.0）
+- [x] Flutter UI：四主题 A 现代极简/B 深色专业/C 玻璃拟态/D 圆润活泼+跟随系统可切换（v1.0.0）、节点卡片、连接状态、四模式切换
 - [x] 鸿蒙 ArkTS 工程骨架（未编译验证）
 - [x] sing-box 核心接入：Windows 内置 exe 子进程、Android libbox+VpnService（CI 构建 libbox AAR）
 - [x] 连接/流量/测延迟/订阅导入接真实核心接口，失败弹窗显示原因

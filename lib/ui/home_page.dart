@@ -50,16 +50,16 @@ enum _Section {
 class HomePage extends StatefulWidget {
   const HomePage({
     super.key,
-    required this.themeMode,
-    required this.onThemeModeChanged,
+    required this.themeStyle,
+    required this.onThemeStyleChanged,
     required this.state,
     required this.storage,
     required this.onSave,
     this.bridge,
   });
 
-  final ThemeMode themeMode;
-  final ValueChanged<ThemeMode> onThemeModeChanged;
+  final core.AppThemeStyle themeStyle;
+  final ValueChanged<core.AppThemeStyle> onThemeStyleChanged;
 
   /// 持久化应用状态（启动时已恢复，变更后经 [onSave] 写回本地 JSON）。
   final core.AppState state;
@@ -125,6 +125,8 @@ class _HomePageState extends State<HomePage> {
   DateTime? _prevTrafficAt;
   int _tickCount = 0;
   bool _trafficInFlight = false;
+  final core.HealthTracker _health = core.HealthTracker();
+  bool _probeInFlight = false;
   late final CoreBridge _bridge = widget.bridge ?? RealCoreBridge();
 
   /// Windows 托盘/全局热键（v0.6.0）；非 Windows 或初始化失败为 null/
@@ -223,11 +225,7 @@ class _HomePageState extends State<HomePage> {
           _nodes.indexWhere((n) => n.coreNode?.id == _state.selectedNodeId);
       _selectedNodeIndex = idx < 0 ? 0 : idx;
     });
-    widget.onThemeModeChanged(switch (_state.themeMode) {
-      core.AppThemeMode.light => ThemeMode.light,
-      core.AppThemeMode.dark => ThemeMode.dark,
-      core.AppThemeMode.system => ThemeMode.system,
-    });
+    widget.onThemeStyleChanged(_state.themeStyle);
     _bridge.applySettings(_state.settings);
     unawaited(_saveWithFeedback());
   }
@@ -382,7 +380,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _checkUpdate({bool silent = false}) async {
-    final result = await _bridge.checkUpdate('0.9.1');
+    final result = await _bridge.checkUpdate('1.0.0');
     if (!mounted) return;
     if (result == null) {
       if (!silent) _showMessage('已是最新版（或检查更新失败，网络不通时稍后再试）');
@@ -437,6 +435,7 @@ class _HomePageState extends State<HomePage> {
   void _adoptLatency(List<NodeItem> updated) {
     for (final item in updated) {
       item.coreNode?.latencyMs = item.latencyMs;
+      item.coreNode?.realLatencyMs = item.realLatencyMs;
     }
     setState(() => _nodes = updated);
   }
@@ -602,7 +601,43 @@ class _HomePageState extends State<HomePage> {
       if (_tickCount.isEven && _section == _Section.home) {
         unawaited(_pollTraffic());
       }
+      // 健康探活每 20 秒经代理请求一次，防假连接静默（不分栏目）。
+      if (_tickCount % 20 == 0) unawaited(_probeHealth());
     });
+  }
+
+  Future<void> _probeHealth() async {
+    if (!_connected || _probeInFlight || _busy) return;
+    _probeInFlight = true;
+    try {
+      final (ok, ms) = await _bridge.probeHealth();
+      if (!mounted || !_connected) return;
+      final shouldReconnect = _health.record(ok, ms: ms);
+      setState(() {});
+      if (shouldReconnect) {
+        _showMessage('⚠ 假连接：探活连续失败，自动重连核心…');
+        await _bridge.disconnect();
+        if (!mounted) return;
+        try {
+          await _bridge.connect(_selectedNode, request: _buildRequest());
+          _health.reset();
+          if (mounted) {
+            setState(() => _connected = true);
+            _showMessage(_bridge.selfTestOk == false
+                ? '自动重连后自检仍未通过，请切节点再试'
+                : '自动重连成功，已恢复真连通');
+          }
+        } catch (e) {
+          if (mounted) {
+            setState(() => _connected = false);
+            _showError(e);
+          }
+        }
+        _syncTimer();
+      }
+    } finally {
+      _probeInFlight = false;
+    }
   }
 
   Future<void> _pollTraffic() async {
@@ -693,6 +728,7 @@ class _HomePageState extends State<HomePage> {
         await _bridge.disconnect();
         if (!mounted) return;
         _resetLiveStats();
+        _health.reset();
         setState(() => _connected = false);
       } else {
         await _bridge.connect(_selectedNode, request: _buildRequest());
@@ -817,47 +853,44 @@ class _HomePageState extends State<HomePage> {
                   icon: const Icon(Icons.account_circle_outlined),
                   onPressed: () => setState(() => _section = _Section.profile),
                 ),
-                PopupMenuButton<ThemeMode>(
+                PopupMenuButton<core.AppThemeStyle>(
                   tooltip: '主题',
-                  icon: const Icon(Icons.brightness_6_outlined),
-                  initialValue: widget.themeMode,
-                  onSelected: widget.onThemeModeChanged,
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: ThemeMode.light, child: Text('亮色')),
-                    PopupMenuItem(value: ThemeMode.dark, child: Text('深色')),
-                    PopupMenuItem(value: ThemeMode.system, child: Text('跟随系统')),
+                  icon: const Icon(Icons.palette_outlined),
+                  initialValue: widget.themeStyle,
+                  onSelected: widget.onThemeStyleChanged,
+                  itemBuilder: (_) => [
+                    for (final style in core.AppThemeStyle.values)
+                      PopupMenuItem(value: style, child: Text(style.label)),
                   ],
                 ),
               ],
             ),
-      body: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (isWide) _buildSidebar(context),
-          Expanded(child: _buildSection(context)),
-        ],
+      body: AppBackground(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (isWide) _buildSidebar(context),
+            Expanded(child: _buildSection(context)),
+          ],
+        ),
       ),
       bottomNavigationBar: isWide ? null : _buildBottomNav(),
     );
   }
 
+  /// 四主题 + 跟随系统选择器（设置页/主页共用）。
   Widget _themeSegmented() {
-    return SegmentedButton<ThemeMode>(
-      showSelectedIcon: false,
-      style: SegmentedButton.styleFrom(
-        selectedBackgroundColor: Theme.of(context).brightness == Brightness.dark
-            ? AppColors.brandRed
-            : AppColors.connectedGreen,
-        selectedForegroundColor: Colors.white,
-      ),
-      segments: const [
-        ButtonSegment(value: ThemeMode.light, label: Text('亮色')),
-        ButtonSegment(value: ThemeMode.dark, label: Text('深色')),
-        ButtonSegment(value: ThemeMode.system, label: Text('跟随系统')),
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final style in core.AppThemeStyle.values)
+          ChoiceChip(
+            label: Text(style.label),
+            selected: widget.themeStyle == style,
+            onSelected: (_) => widget.onThemeStyleChanged(style),
+          ),
       ],
-      selected: {widget.themeMode},
-      onSelectionChanged: (selection) =>
-          widget.onThemeModeChanged(selection.first),
     );
   }
 
@@ -865,11 +898,11 @@ class _HomePageState extends State<HomePage> {
   /// 亮色选中浅绿底墨绿字，深色选中品牌红底白字。
   Widget _buildSidebar(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    final tokens = AppThemeTokens.of(context);
     return SizedBox(
       width: 104,
       child: Material(
-        color: dark ? Colors.black : Colors.white,
+        color: tokens.sidebarColor,
         child: Column(
           children: [
             const SizedBox(height: 22),
@@ -893,11 +926,11 @@ class _HomePageState extends State<HomePage> {
                       padding: const EdgeInsets.only(bottom: 4),
                       child: Material(
                         color: _section == section
-                            ? (dark ? AppColors.brandRed : AppColors.mint)
+                            ? tokens.sidebarSelectedColor
                             : Colors.transparent,
-                        borderRadius: BorderRadius.circular(14),
+                        borderRadius: BorderRadius.circular(tokens.cardRadius),
                         child: InkWell(
-                          borderRadius: BorderRadius.circular(14),
+                          borderRadius: BorderRadius.circular(tokens.cardRadius),
                           onTap: () => setState(() => _section = section),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(vertical: 9),
@@ -907,9 +940,7 @@ class _HomePageState extends State<HomePage> {
                                   section.icon,
                                   size: 22,
                                   color: _section == section
-                                      ? (dark
-                                          ? Colors.white
-                                          : AppColors.connectedGreen)
+                                      ? tokens.sidebarSelectedForeground
                                       : scheme.onSurfaceVariant,
                                 ),
                                 const SizedBox(height: 3),
@@ -921,9 +952,7 @@ class _HomePageState extends State<HomePage> {
                                         ? FontWeight.w700
                                         : FontWeight.w400,
                                     color: _section == section
-                                        ? (dark
-                                            ? Colors.white
-                                            : AppColors.connectedGreen)
+                                        ? tokens.sidebarSelectedForeground
                                         : scheme.onSurfaceVariant,
                                   ),
                                 ),
@@ -955,7 +984,7 @@ class _HomePageState extends State<HomePage> {
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 8, 8, 16),
               child: Text(
-                'sing-box v1.14.12\nXray v26.12.22\ncnm13 v0.9.1',
+                'sing-box v1.14.12\nXray v26.12.22\ncnm13 v1.0.0',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant),
               ),
@@ -1012,7 +1041,7 @@ class _HomePageState extends State<HomePage> {
 
   Widget _pageShell(BuildContext context, String title, List<Widget> children) {
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.all(AppThemeTokens.of(context).pagePadding),
       children: [
         Center(
           child: ConstrainedBox(
@@ -1045,7 +1074,7 @@ class _HomePageState extends State<HomePage> {
     return CustomScrollView(
       slivers: [
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+          padding: EdgeInsets.fromLTRB(AppThemeTokens.of(context).pagePadding, AppThemeTokens.of(context).pagePadding, AppThemeTokens.of(context).pagePadding, 0),
           sliver: SliverToBoxAdapter(
             child: Center(
               child: ConstrainedBox(
@@ -1194,10 +1223,10 @@ class _HomePageState extends State<HomePage> {
 
   Widget _connectionCard(BuildContext context, _LiveStats live) {
     final scheme = Theme.of(context).colorScheme;
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    final tokens = AppThemeTokens.of(context);
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(18),
+        padding: EdgeInsets.all(tokens.cardPadding),
         child: Row(
           children: [
             Expanded(
@@ -1213,7 +1242,7 @@ class _HomePageState extends State<HomePage> {
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
                           color: _connected
-                              ? AppColors.connectedGreen
+                              ? tokens.accent
                               : scheme.onSurfaceVariant,
                         ),
                       ),
@@ -1224,7 +1253,7 @@ class _HomePageState extends State<HomePage> {
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
                           color: _connected
-                              ? AppColors.connectedGreen
+                              ? tokens.accent
                               : scheme.onSurfaceVariant,
                         ),
                       ),
@@ -1238,7 +1267,7 @@ class _HomePageState extends State<HomePage> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: dark ? 26 : 23,
+                      fontSize: tokens.glassCard ? 32 : (tokens.dataCardEmphasis ? 26 : 23),
                       fontWeight: FontWeight.w800,
                     ),
                   ),
@@ -1256,12 +1285,27 @@ class _HomePageState extends State<HomePage> {
                       color: scheme.onSurfaceVariant,
                     ),
                   ),
+                  if (_connected) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      _health.label,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: _health.state == core.HealthState.ok
+                            ? tokens.accent
+                            : (_health.state == core.HealthState.unknown
+                                ? scheme.onSurfaceVariant
+                                : AppColors.latencyRed),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
             const SizedBox(width: 12),
             if (_connected)
-              dark
+              Theme.of(context).brightness == Brightness.dark
                   ? FilledButton(
                       onPressed: _busy ? null : _toggleConnection,
                       style: FilledButton.styleFrom(
@@ -1286,7 +1330,7 @@ class _HomePageState extends State<HomePage> {
               FilledButton(
                 onPressed: (_busy || _nodes.isEmpty) ? null : _toggleConnection,
                 style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.connectedGreen,
+                  backgroundColor: tokens.accent,
                   foregroundColor: Colors.white,
                   padding:
                       const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
@@ -1314,12 +1358,13 @@ class _HomePageState extends State<HomePage> {
       valueListenable: _live,
       builder: (context, live, _) {
         final scheme = Theme.of(context).colorScheme;
+        final tokens = AppThemeTokens.of(context);
         final rate = download ? live.downRate : live.upRate;
         final total =
             download ? live.traffic?.downTotal : live.traffic?.upTotal;
         return Card(
           child: Padding(
-            padding: const EdgeInsets.all(18),
+            padding: EdgeInsets.all(tokens.cardPadding),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.center,
@@ -1336,9 +1381,10 @@ class _HomePageState extends State<HomePage> {
                   _connected
                       ? '${download ? '↓' : '↑'} ${_fmtBytes(rate)}/s'
                       : '${download ? '↓' : '↑'} —',
-                  style: const TextStyle(
-                    fontSize: 23,
+                  style: TextStyle(
+                    fontSize: tokens.dataCardEmphasis ? 28 : 23,
                     fontWeight: FontWeight.w800,
+                    color: tokens.dataCardEmphasis ? scheme.primary : null,
                   ),
                 ),
                 const SizedBox(height: 4),
@@ -1361,7 +1407,6 @@ class _HomePageState extends State<HomePage> {
 
   Widget _buildModeRow(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final dark = Theme.of(context).brightness == Brightness.dark;
     final proxyLabel = switch (_state.settings.systemProxyMode) {
       core.SystemProxyMode.auto => '自动接管',
       core.SystemProxyMode.pac => 'PAC',
@@ -1375,12 +1420,9 @@ class _HomePageState extends State<HomePage> {
         SegmentedButton<ProxyMode>(
           showSelectedIcon: false,
           style: SegmentedButton.styleFrom(
-            // E：选中白底墨绿字；H：选中白底黑字（效果图模式胶囊）。
-            selectedBackgroundColor: dark ? Colors.white : Colors.white,
-            selectedForegroundColor:
-                dark ? Colors.black : AppColors.connectedGreen,
-            backgroundColor:
-                dark ? const Color(0xFF1A1A1A) : const Color(0xFFE9EFEC),
+            selectedBackgroundColor: scheme.primary,
+            selectedForegroundColor: scheme.onPrimary,
+            backgroundColor: scheme.surfaceContainerHighest,
             side: BorderSide(color: scheme.outline),
             textStyle: const TextStyle(fontWeight: FontWeight.w700),
           ),
@@ -1490,7 +1532,11 @@ class _HomePageState extends State<HomePage> {
             ),
             OutlinedButton(
               onPressed: _nodes.isEmpty ? null : _testAllLatency,
-              child: const Text('测全部延迟'),
+              child: const Text('测全部 TCP 延迟'),
+            ),
+            OutlinedButton(
+              onPressed: _nodes.isEmpty ? null : _testAllRealLatency,
+              child: const Text('测全部真延迟'),
             ),
             OutlinedButton(
               onPressed: _importSubscription,
@@ -1586,13 +1632,28 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _testAllLatency() async {
-    _showMessage('正在测全部节点延迟…');
+    _showMessage('正在测全部节点 TCP 延迟…');
     final updated = await _bridge.testAllLatency(_nodes);
     if (mounted) {
       _adoptLatency(_withDisplayNames(updated));
       _persist();
-      _showMessage('延迟测试完成');
+      _showMessage('TCP 延迟测试完成（通不代表能代理，真延迟点「测全部真延迟」）');
     }
+  }
+
+  Future<void> _testAllRealLatency() async {
+    if (!_connected) {
+      _showMessage('真延迟要经节点代理探测，先连接任意节点再测全部真延迟');
+      return;
+    }
+    _showMessage('正在测全部节点真延迟（经代理请求 generate_204）…');
+    final updated = await _bridge.testAllRealLatency(_nodes);
+    if (!mounted) return;
+    _adoptLatency(_withDisplayNames(updated));
+    _persist();
+    final okCount = updated.where((n) => n.realLatencyMs != null).length;
+    _showMessage('真延迟测试完成：$okCount/${updated.length} 个节点真通，'
+        '其余超时/不通已标「真 —」');
   }
 
   /// 剪贴板导入：读剪贴板文本走智能识别（订阅/节点链接/批量）。
@@ -1883,16 +1944,14 @@ class _HomePageState extends State<HomePage> {
     final latency = node.latencyMs;
     final coreNode = node.coreNode;
     final checked = coreNode != null && _checkedNodeIds.contains(coreNode.id);
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final accent = dark ? AppColors.brandRedBright : AppColors.connectedGreen;
+    final tokens = AppThemeTokens.of(context);
+    final accent = tokens.accent;
     return Material(
       color: selected
-          ? (dark
-              ? AppColors.brandRed.withValues(alpha: 0.14)
-              : const Color(0xFFF2FAF6))
+          ? accent.withValues(alpha: tokens.glassCard ? 0.25 : 0.10)
           : scheme.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(tokens.cardRadius),
         side: BorderSide(
           color: selected ? accent : scheme.outline,
           width: selected ? 1.8 : 1,
@@ -1971,9 +2030,9 @@ class _HomePageState extends State<HomePage> {
                     itemBuilder: (_) => const [
                       PopupMenuItem(value: 'rename', child: Text('改名')),
                       PopupMenuItem(value: 'select', child: Text('设为当前')),
-                      PopupMenuItem(value: 'latency', child: Text('测延迟')),
+                      PopupMenuItem(value: 'latency', child: Text('测 TCP 延迟')),
                       PopupMenuItem(
-                          value: 'realLatency', child: Text('真连接延迟（需已连接）')),
+                          value: 'realLatency', child: Text('测真延迟（需已连接）')),
                       PopupMenuItem(value: 'copy', child: Text('复制分享链接')),
                       PopupMenuItem(value: 'qr', child: Text('二维码分享')),
                       PopupMenuItem(value: 'edit', child: Text('编辑链接')),
@@ -2052,13 +2111,27 @@ class _HomePageState extends State<HomePage> {
                       ),
                       const SizedBox(width: 10),
                     ],
-                    Text(
-                      latency == null ? '—' : '$latency ms',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        color: latencyColor(context, latency),
-                      ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          node.realLatencyMs == null
+                              ? '真 —'
+                              : '真 ${node.realLatencyMs} ms',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: latencyColor(context, node.realLatencyMs),
+                          ),
+                        ),
+                        Text(
+                          latency == null ? 'TCP —' : 'TCP $latency ms',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -2095,12 +2168,17 @@ class _HomePageState extends State<HomePage> {
           _showMessage('真连接延迟要在已连接时测（经核心探测），先连接再测');
           return;
         }
-        _showMessage('正在测真连接延迟…');
+        _showMessage('正在测真延迟（经代理 generate_204）…');
         final ms = await _bridge.testRealLatency(_nodes[index]);
         if (mounted) {
+          setState(() {
+            _nodes[index] = _nodes[index].withRealLatency(ms);
+            _nodes[index].coreNode?.realLatencyMs = ms;
+          });
+          _persist();
           _showMessage(ms == null
-              ? '真连接延迟测不到，节点可能不通'
-              : '${_nodes[index].name} 真连接延迟 $ms ms');
+              ? '${_nodes[index].name} 真延迟超时/测不到，节点可能不通（TCP 通不代表能代理）'
+              : '${_nodes[index].name} 真延迟 $ms ms');
         }
       case 'copy':
         await _copyNodeLink(index);
@@ -2387,7 +2465,7 @@ class _HomePageState extends State<HomePage> {
     return CustomScrollView(
       slivers: [
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+          padding: EdgeInsets.fromLTRB(AppThemeTokens.of(context).pagePadding, AppThemeTokens.of(context).pagePadding, AppThemeTokens.of(context).pagePadding, 0),
           sliver: SliverToBoxAdapter(
             child: Center(
               child: ConstrainedBox(
@@ -3519,7 +3597,7 @@ class _HomePageState extends State<HomePage> {
               }),
               ListTile(
                 title: const Text('立即检查更新'),
-                subtitle: const Text('当前 v0.9.1'),
+                subtitle: const Text('当前 v1.0.0'),
                 trailing: const Icon(Icons.system_update_outlined),
                 onTap: () => _checkUpdate(),
               ),
@@ -3629,7 +3707,7 @@ class _HomePageState extends State<HomePage> {
               ),
               const SizedBox(height: 8),
               Text(
-                'cnm13 v0.9.1 · 威软科技多核心代理客户端\n'
+                'cnm13 v1.0.0 · 威软科技多核心代理客户端\n'
                 '核心 sing-box（GPL-3.0）+ Xray-core（MPL-2.0，Windows）\n'
                 '不内置节点、不卖节点，请自备订阅或节点链接。',
                 style: TextStyle(
@@ -3790,7 +3868,7 @@ class _HomePageState extends State<HomePage> {
         _state.customNodeNames = restored.customNodeNames;
         _state.settings = restored.settings;
         _state.selectedNodeId = restored.selectedNodeId;
-        _state.themeMode = restored.themeMode;
+        _state.setThemeStyle(restored.themeStyle);
         _state.mode = restored.mode;
         _state.tunEnabled = restored.tunEnabled;
         _state.groups = restored.groups;

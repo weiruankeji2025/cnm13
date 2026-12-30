@@ -13,7 +13,39 @@ import 'policy.dart';
 /// 核心层只负责序列化/反序列化与文件读写，便于单测。
 
 /// 主题选择（核心层不依赖 Flutter，用自己的枚举，UI 层映射 ThemeMode）。
+/// v1.0.0 起由 [AppThemeStyle] 四主题取代，仅保留作旧版兼容字段：
+/// 旧客户端读 themeMode 仍能得到等价亮/深/跟随，新版以 themeStyle 为准。
 enum AppThemeMode { light, dark, system }
+
+/// 四主题风格（v1.0.0，用户批准全部纳入可切换）：
+/// minimal=A 现代极简（亮）、proDark=B 深色专业仪表盘、
+/// glass=C 玻璃拟态蓝紫（深）、playful=D 圆润活泼（亮）、
+/// system=跟随系统（亮时 A、深时 B）。
+enum AppThemeStyle { minimal, proDark, glass, playful, system }
+
+extension AppThemeStyleX on AppThemeStyle {
+  /// 该主题是否为深色（system 由系统决定，此处按亮计）。
+  bool get isDark => this == AppThemeStyle.proDark || this == AppThemeStyle.glass;
+
+  /// 写回旧版兼容字段 themeMode 的等价值。
+  AppThemeMode get legacyMode => switch (this) {
+        AppThemeStyle.minimal || AppThemeStyle.playful => AppThemeMode.light,
+        AppThemeStyle.proDark || AppThemeStyle.glass => AppThemeMode.dark,
+        AppThemeStyle.system => AppThemeMode.system,
+      };
+
+  /// 旧设置迁移：亮→A、深→B、跟随→跟随。
+  static AppThemeStyle fromLegacy(AppThemeMode mode) => switch (mode) {
+        AppThemeMode.light => AppThemeStyle.minimal,
+        AppThemeMode.dark => AppThemeStyle.proDark,
+        AppThemeMode.system => AppThemeStyle.system,
+      };
+
+  /// 容错解析：未知/缺失时按旧 themeMode 迁移，不丢用户原选择。
+  static AppThemeStyle parse(Object? raw, {AppThemeMode? legacy}) =>
+      AppThemeStyle.values.asNameMap()[raw] ??
+      fromLegacy(legacy ?? AppThemeMode.light);
+}
 
 /// 订阅元数据（v0.4.0，对照 v2rayN 订阅管理）：备注/分组/自动更新间隔/
 /// 上次更新时间。节点本身仍存 AppState.nodes，靠 ProxyNode.group==url 关联。
@@ -109,7 +141,7 @@ class AppSettings {
     this.autoStart = false,
     this.checkUpdateOnStart = true,
     this.multiplex = false,
-    this.tcpFastOpen = true,
+    this.tcpFastOpen = false,
     this.tlsFragment = false,
     this.nodeSort = NodeSortMode.defaultOrder,
     this.logLevel = 'warn',
@@ -179,7 +211,7 @@ class AppSettings {
         autoStart: j['autoStart'] as bool? ?? false,
         checkUpdateOnStart: j['checkUpdateOnStart'] as bool? ?? true,
         multiplex: j['multiplex'] as bool? ?? false,
-        tcpFastOpen: j['tcpFastOpen'] as bool? ?? true,
+        tcpFastOpen: j['tcpFastOpen'] as bool? ?? false,
         tlsFragment: j['tlsFragment'] as bool? ?? false,
         nodeSort: NodeSortMode.values.asNameMap()[j['nodeSort']] ??
             NodeSortMode.defaultOrder,
@@ -218,6 +250,7 @@ class AppState {
   Map<String, List<int>> nodeTrafficBytes;
   String? selectedNodeId;
   AppThemeMode themeMode;
+  AppThemeStyle themeStyle;
   ProxyMode mode;
   bool tunEnabled;
   List<StrategyGroup> groups;
@@ -246,6 +279,7 @@ class AppState {
     Map<String, List<int>>? nodeTrafficBytes,
     this.selectedNodeId,
     this.themeMode = AppThemeMode.light,
+    AppThemeStyle? themeStyle,
     this.mode = ProxyMode.bypassCn,
     this.tunEnabled = false,
     List<StrategyGroup>? groups,
@@ -268,7 +302,9 @@ class AppState {
         chain = chain ?? ChainConfig(),
         customRules = customRules ?? [],
         deletedNodeKeys = deletedNodeKeys ?? {},
-        deletedSubUrls = deletedSubUrls ?? {} {
+        deletedSubUrls = deletedSubUrls ?? {},
+        themeStyle = themeStyle ?? AppThemeStyleX.fromLegacy(themeMode) {
+    themeMode = this.themeStyle.legacyMode;
     activeGroupId ??= this.groups.isEmpty ? null : this.groups.last.id; // 默认手动组
   }
 
@@ -421,6 +457,12 @@ class AppState {
     return AppState.fromJson(stateMap);
   }
 
+  /// 切换主题风格并同步旧兼容字段（持久化/同步/旧客户端都一致）。
+  void setThemeStyle(AppThemeStyle style) {
+    themeStyle = style;
+    themeMode = style.legacyMode;
+  }
+
   Map<String, dynamic> toJson() => {
         'version': schemaVersion,
         'nodes': [for (final n in nodes) n.toJson()],
@@ -433,6 +475,7 @@ class AppState {
         'nodeTrafficBytes': nodeTrafficBytes,
         'selectedNodeId': selectedNodeId,
         'themeMode': themeMode.name,
+        'themeStyle': themeStyle.name,
         'mode': mode.name,
         'tunEnabled': tunEnabled,
         'groups': [for (final g in groups) g.toJson()],
@@ -494,6 +537,8 @@ class AppState {
       selectedNodeId: j['selectedNodeId'] as String?,
       themeMode:
           AppThemeMode.values.asNameMap()[j['themeMode']] ?? AppThemeMode.light,
+      themeStyle: AppThemeStyleX.parse(j['themeStyle'],
+          legacy: AppThemeMode.values.asNameMap()[j['themeMode']]),
       mode: ProxyMode.values.asNameMap()[j['mode']] ?? ProxyMode.bypassCn,
       tunEnabled: j['tunEnabled'] as bool? ?? false,
       groups: groups.isEmpty ? defaultStrategyGroups() : groups,

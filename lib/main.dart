@@ -37,7 +37,7 @@ Future<void> main() async {
 
 /// cnm13 — 威软科技多核心代理客户端。
 ///
-/// 默认亮色主题，可切换 亮色 / 深色 / 跟随系统；选择持久化到本地 JSON，
+/// 四主题 A/B/C/D + 跟随系统可切换（v1.0.0）；选择持久化到本地 JSON 并纳入账号同步，
 /// 重启自动恢复（状态文件位置见 ui/persistence.dart）。
 class Cnm13App extends StatefulWidget {
   const Cnm13App({super.key, required this.state, required this.storage});
@@ -50,7 +50,7 @@ class Cnm13App extends StatefulWidget {
 }
 
 class _Cnm13AppState extends State<Cnm13App> with WidgetsBindingObserver {
-  late ThemeMode _themeMode = _toThemeMode(widget.state.themeMode);
+  late core.AppThemeStyle _themeStyle = widget.state.themeStyle;
 
   /// 保存失败提示走全局 messenger，主题切换等不在 HomePage 内的
   /// 保存失败也必须让用户看见（v0.3.1 主题保存失败被静默吞，
@@ -80,23 +80,13 @@ class _Cnm13AppState extends State<Cnm13App> with WidgetsBindingObserver {
     }
   }
 
-  static ThemeMode _toThemeMode(core.AppThemeMode mode) => switch (mode) {
-        core.AppThemeMode.light => ThemeMode.light,
-        core.AppThemeMode.dark => ThemeMode.dark,
-        core.AppThemeMode.system => ThemeMode.system,
-      };
-
-  static core.AppThemeMode _fromThemeMode(ThemeMode mode) => switch (mode) {
-        ThemeMode.light => core.AppThemeMode.light,
-        ThemeMode.dark => core.AppThemeMode.dark,
-        ThemeMode.system => core.AppThemeMode.system,
-      };
-
   Future<void> _save() => widget.storage.store.save(widget.state);
 
-  void _onThemeModeChanged(ThemeMode mode) {
-    setState(() => _themeMode = mode);
-    widget.state.themeMode = _fromThemeMode(mode);
+  void _onThemeStyleChanged(core.AppThemeStyle style) {
+    setState(() => _themeStyle = style);
+    widget.state.setThemeStyle(style);
+    // 主题纳入账号同步设置（LWW）：更新变更时间供合并比较。
+    widget.state.syncUpdatedAtMs = DateTime.now().millisecondsSinceEpoch;
     // 保存失败不阻塞切换，但必须可见提示，绝不静默吞。
     unawaited(_saveWithFeedback());
   }
@@ -120,14 +110,18 @@ class _Cnm13AppState extends State<Cnm13App> with WidgetsBindingObserver {
       scaffoldMessengerKey: _messengerKey,
       title: 'cnm13',
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.light(),
-      darkTheme: AppTheme.dark(),
-      themeMode: _themeMode,
+      // 四主题：system 时亮=A/深=B 走 ThemeMode.system，
+      // 其余风格固定一套主题（亮/深由风格本身决定）。
+      theme: AppTheme.of(_themeStyle),
+      darkTheme: AppTheme.of(_themeStyle, systemDark: true),
+      themeMode: _themeStyle == core.AppThemeStyle.system
+          ? ThemeMode.system
+          : (_themeStyle.isDark ? ThemeMode.dark : ThemeMode.light),
       // TODO(i18n): 界面文案先写中文；如需系统语言/多语言，
       // 再引入 flutter_localizations 并配置 supportedLocales。
       home: HomePage(
-        themeMode: _themeMode,
-        onThemeModeChanged: _onThemeModeChanged,
+        themeStyle: _themeStyle,
+        onThemeStyleChanged: _onThemeStyleChanged,
         state: widget.state,
         storage: widget.storage,
         onSave: _save,

@@ -88,8 +88,9 @@ void main() {
       }
     });
 
-    test('direct 带 domain_resolver + tcp_fast_open', () {
-      final c = generateSingBoxConfig(nodes, null, ProxyMode.global);
+    test('direct 带 domain_resolver + tcp_fast_open（显式开时）', () {
+      final c = generateSingBoxConfig(nodes, null, ProxyMode.global,
+          options: const ConfigOptions(tcpFastOpen: true));
       final direct = outboundByTag(c, 'direct');
       expect(direct['domain_resolver'],
           {'server': 'dns-local', 'strategy': 'prefer_ipv4'});
@@ -97,7 +98,8 @@ void main() {
     });
 
     test('TCP 节点开 TFO，QUIC 节点不开；都带本地 domain_resolver', () {
-      final c = generateSingBoxConfig(nodes, null, ProxyMode.global);
+      final c = generateSingBoxConfig(nodes, null, ProxyMode.global,
+          options: const ConfigOptions(tcpFastOpen: true));
       expect(outboundByTag(c, trojan.tag)['tcp_fast_open'], isTrue);
       expect(outboundByTag(c, hy2.tag).containsKey('tcp_fast_open'), isFalse);
       for (final n in nodes) {

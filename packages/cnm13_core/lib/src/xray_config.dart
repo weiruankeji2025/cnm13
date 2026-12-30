@@ -138,6 +138,9 @@ Map<String, dynamic> generateXrayConfig(
     {'type': 'field', 'inboundTag': ['api'], 'outboundTag': 'api'},
     if (!options.udpEnabled)
       {'type': 'field', 'network': 'udp', 'outboundTag': 'block'},
+    // 阻断 QUIC 强制浏览器回退 TCP 走代理（同 sing-box 配置理由）。
+    if (options.udpEnabled && mode != ProxyMode.direct)
+      {'type': 'field', 'network': 'udp', 'port': '443', 'outboundTag': 'block'},
     for (final rule in customRules.where((r) => r.enabled))
       _customRule(rule),
     {'type': 'field', 'ip': ['geoip:private'], 'outboundTag': 'direct'},

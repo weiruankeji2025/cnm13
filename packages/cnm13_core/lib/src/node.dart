@@ -60,6 +60,9 @@ class ProxyNode {
   String? seed; // mKCP seed（Xray 核心用）
   String? group;
   int? latencyMs;
+  /// 真延迟（经节点代理请求 generate_204 计时，v1.0.0）；
+  /// 与 TCP 延迟 latencyMs 区分：TCP 通不代表能代理。
+  int? realLatencyMs;
   bool favorite;
 
   ProxyNode({
@@ -96,6 +99,7 @@ class ProxyNode {
     this.seed,
     this.group,
     this.latencyMs,
+    this.realLatencyMs,
     this.favorite = false,
   });
 
@@ -138,6 +142,7 @@ class ProxyNode {
         'seed': seed,
         'group': group,
         'latencyMs': latencyMs,
+        'realLatencyMs': realLatencyMs,
         'favorite': favorite,
       }..removeWhere((k, v) => v == null);
 
@@ -175,6 +180,7 @@ class ProxyNode {
         seed: j['seed'] as String?,
         group: j['group'] as String?,
         latencyMs: (j['latencyMs'] as num?)?.toInt(),
+        realLatencyMs: (j['realLatencyMs'] as num?)?.toInt(),
         favorite: j['favorite'] as bool? ?? false,
       );
 
