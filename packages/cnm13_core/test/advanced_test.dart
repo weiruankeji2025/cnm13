@@ -203,8 +203,11 @@ void main() {
       expect(routeRules[2]['outbound'], 'block');
       expect(routeRules[3]['ip_cidr'], ['203.0.113.0/24']);
       expect(routeRules[3]['outbound'], 'proxy');
-      // 内置私有 IP 规则在自定义规则之后；禁用规则不出现。
-      expect(routeRules[4]['ip_is_private'], isTrue);
+      // QUIC 阻断与内置私有 IP 规则在自定义规则之后；禁用规则不出现。
+      expect(routeRules[4]['network'], 'udp');
+      expect(routeRules[4]['port'], 443);
+      expect(routeRules[4]['outbound'], 'block');
+      expect(routeRules[5]['ip_is_private'], isTrue);
       expect(
           routeRules.any((r) =>
               (r['domain_suffix'] as List?)?.contains('disabled.example.com') ??

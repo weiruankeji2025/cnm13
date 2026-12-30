@@ -93,9 +93,22 @@ void main() {
       final seed = parseRecoveryCode(code);
       expect(seed.length, 32);
       expect(parseRecoveryCode(code.toLowerCase().replaceAll('-', ' ')), seed);
-      final chars = code.replaceAll('-', '').split('');
-      chars[0] = chars[0] == '0' ? '1' : '0';
-      expect(() => parseRecoveryCode(chars.join()), throwsFormatException);
+      // 确定性坏码：同一种子 + 故意写错的校验字节再编码。
+      // （随机改一位有 1/256 概率新种子校验字节偶然相等，是 flake。）
+      const alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+      final bad = [...seed, sha256(seed)[0] ^ 0xff];
+      final sb = StringBuffer();
+      var buffer = 0, bits = 0;
+      for (final byte in bad) {
+        buffer = (buffer << 8) | byte;
+        bits += 8;
+        while (bits >= 5) {
+          bits -= 5;
+          sb.write(alphabet[(buffer >> bits) & 31]);
+        }
+      }
+      if (bits > 0) sb.write(alphabet[(buffer << (5 - bits)) & 31]);
+      expect(() => parseRecoveryCode(sb.toString()), throwsFormatException);
       expect(() => parseRecoveryCode('ABCD'), throwsFormatException);
     });
 

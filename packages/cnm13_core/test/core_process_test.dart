@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:cnm13_core/cnm13_core.dart';
 import 'package:test/test.dart';
 
@@ -13,7 +15,9 @@ void main() {
       final p = SingBoxProcess(binaryPath: '/nonexistent/sing-box');
       expect(await p.version(), isNull);
       final (ok, msg) =
-          await p.writeAndCheck('/tmp/cnm13-test-config.json', {'log': {}});
+          await p.writeAndCheck(
+          '${Directory.systemTemp.path}${Platform.pathSeparator}cnm13-test-config.json',
+          {'log': {}});
       expect(ok, isFalse);
       expect(msg, contains('不可用'));
       expect(p.isRunning, isFalse);
