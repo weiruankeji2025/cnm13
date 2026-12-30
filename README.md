@@ -6,30 +6,68 @@
 双核心：开源 [sing-box](https://github.com/SagerNet/sing-box)（GPL-3.0，默认）+
 [Xray-core](https://github.com/XTLS/Xray-core)（MPL-2.0，Windows 第二核心，设置里切换），均保留署名。界面与代码为自有实现，不照搬任何现有客户端。
 
-> 状态：v1.0.0（四主题 A/B/C/D+跟随系统全部纳入可切换，含托盘双击隐藏修复；四主题/TUN/安装包真机效果待复测、招募帮测；含个人中心/Xray 双核心/零知识同步）。Windows 内置 sing-box+Xray 双子进程、Android libbox+VpnService（只有 sing-box）；后续完善路线图见 dist/ROADMAP.md。
+> 状态：**v1.0.0 正式版**（2026-12-30 发布）。四主题可切换、真延迟测试、稳定性修复、托盘双击隐藏、TUN 模式、Windows 安装包、个人中心、Xray 双核心、零知识账号同步。Windows 内置 sing-box+Xray 双子进程、Android libbox+VpnService（只有 sing-box）。
+> 真机验证现状（如实）：托盘**单击弹出已由作者真机确认正常**；托盘双击隐藏、四主题真机效果、真延迟数值、QUIC 阻断后稳定性、TUN、安装包真实安装**均待真机复测，招募帮测**，反馈请提 GitHub Issue。
 > 鸿蒙「卓易通」兼容说明：卓易通是鸿蒙上的安卓兼容容器，可尝试装 cnm13 安卓 arm64 包；据用户反馈，容器内 VPN 大概率只覆盖容器里的安卓应用，鸿蒙原生应用不走隧道。cnm13 安卓版真机与卓易通均未实测，不要当已验证可用；鸿蒙原生应用需等鸿蒙原生版（待华为开发者账号与 VPN 权限审核）。
-> 真实订阅节点连通与真机 VPN 待用户复测，不要当稳定版日常用。
+> 帮测反馈欢迎提 Issue；测通或出问题都请说明系统版本、核心（sing-box/Xray）、模式（系统代理/TUN）。
 
-## 界面预览
+## 界面预览（四主题可切换，v1.0.0）
 
-默认亮色为 E「卡片网格风」，深色为 H「品牌红黑风」，可切换亮色/深色/跟随系统。
-下图为界面效果图（设计渲染图，非真机截图），节点为示意数据。
+设置页/主页/顶栏菜单均可切换，记住选择并随账号同步；旧亮/深设置自动迁移 A/B。
+下图为设计效果图（非真机截图），节点为示意数据。
 
-| 亮色（默认） | 深色 |
+| A 现代极简 | B 深色专业 |
 | --- | --- |
-| ![cnm13 亮色界面效果图](docs/screenshots/ui-light-card-grid.png) | ![cnm13 深色界面效果图](docs/screenshots/ui-dark-red-black.png) |
+| ![A 现代极简](docs/screenshots/design-A.png) | ![B 深色专业](docs/screenshots/design-B.png) |
+| **C 玻璃拟态** | **D 圆润活泼** |
+| ![C 玻璃拟态](docs/screenshots/design-C.png) | ![D 圆润活泼](docs/screenshots/design-D.png) |
+
+## 下载（v1.0.0）
+
+- 发布页：https://github.com/weiruankeji2025/cnm13/releases/tag/v1.0.0
+- Windows 安装包：https://github.com/weiruankeji2025/cnm13/releases/download/v1.0.0/cnm13-setup-v1.0.0.exe
+- Windows 绿色包：https://github.com/weiruankeji2025/cnm13/releases/download/v1.0.0/cnm13-windows-x64.zip
+- Android arm64：https://github.com/weiruankeji2025/cnm13/releases/download/v1.0.0/cnm13-android-arm64-v8a.apk （另有 armeabi-v7a / x86_64）
+
+> **未签名说明**：SignPath Foundation 免费签名申请已于 2026-12-30 被拒
+> （理由：项目公开信任/可见度信号不足，待知名度提升后可重申），
+> 因此安装包暂未签名。Windows SmartScreen 拦截时点「更多信息 → 仍要运行」；
+> 安装包附 .sha256 校验文件可核对完整性。
+
+## 真延迟测试与稳定性（v1.0.0）
+
+- **真延迟**：单节点/「测全部真延迟」（限并发 4）经各节点代理请求
+  generate_204（gstatic / cp.cloudflare，借鉴 v2rayN 真连接延迟）计时；
+  节点卡分开显示「真 X ms / TCP Y ms」，真延迟测不到标「真 —」并回退
+  TCP 握手测延迟（不冒充真通），真延迟持久化保存。
+- **稳定性修复**（治「显示已连接、自检通、浏览器空白」假连接）：
+  默认阻断 QUIC（UDP/443，sing-box+Xray 双核心，用户自定义分流规则优先），
+  强制浏览器回退 TCP 走代理——系统代理不承载 UDP，Chrome HTTP/3 绕代理
+  直连是空白主因；TCP Fast Open 默认关（中间盒丢带数据 SYN 致假连接）；
+  每 20 秒经代理探活，连接卡显示真连通/不稳定/假连接，连续失败 3 次
+  自动重连核心，仍失败提示切节点，不再静默假连接。
+
+## 托盘 / TUN / 安装包
+
+- 托盘：单击弹出（作者真机已确认）、500ms 内第二次点击判定双击隐藏到托盘
+  （待复测）、右键菜单、单实例唤醒、全局热键 Ctrl+Shift+P 开关代理。
+- TUN 模式（sing-box，需管理员提权）：auto_route 全流量 + DNS 劫持防泄漏，
+  与系统代理互斥，失败回滚停核心撤路由恢复代理；Xray+TUN 拦截提示。
+  **未真机验证**，招募帮测（UAC 提权/全流量/DNS/断开恢复/共存）。
+- Windows 安装包（Inno Setup，含静默装卸 CI 冒烟）：**真实安装未真机验证**，
+  未签名见上。
 
 ## 功能（规划与进度）
 
 - [x] 订阅解析：Clash YAML、sing-box JSON、通用 Base64 订阅、单条分享链接
 - [x] 协议：VMess / VLESS（含 Reality）/ Shadowsocks / Trojan / Hysteria2 / TUIC / WireGuard / SOCKS / HTTP
 - [x] sing-box 配置生成：四模式（全局 / 绕过大陆 / 规则 / 直连）、TUN 可选、DNS、规则集
-- [x] 节点模型增删改、延迟分级与 TCP 测延迟接口
+- [x] 节点模型增删改、延迟分级、TCP 测延迟 + 真延迟测试（v1.0.0，经代理 generate_204，真/TCP 双延迟分开显示）
 - [x] Flutter UI：四主题 A 现代极简/B 深色专业/C 玻璃拟态/D 圆润活泼+跟随系统可切换（v1.0.0）、节点卡片、连接状态、四模式切换
 - [x] 鸿蒙 ArkTS 工程骨架（未编译验证）
 - [x] sing-box 核心接入：Windows 内置 exe 子进程、Android libbox+VpnService（CI 构建 libbox AAR）
 - [x] 连接/流量/测延迟/订阅导入接真实核心接口，失败弹窗显示原因
-- [ ] 真实订阅节点连通与真机 VPN 实测（待用户测试订阅）
+- [ ] 真机复测：托盘双击隐藏/四主题/真延迟/QUIC 稳定性/TUN/安装包（招募帮测中）
 - [x] 策略组（urltest 自动选优/selector 手动切换）、链式代理两跳（detour）、自定义分流规则（域名/IP→直连/代理/拦截）、本地持久化
 - [x] Android 分架构 APK（arm64-v8a/armeabi-v7a/x86_64 分包）
 - [x] iOS NetworkExtension 骨架代码、鸿蒙 ArkTS 页面与核心对接代码（均未编译，待开发者账号/权限审核）
