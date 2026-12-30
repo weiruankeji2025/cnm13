@@ -203,8 +203,14 @@ jobs:
           Copy-Item "$src/libcronet.dll" $dst
           # TUN 模式必需：wintun.dll 与 sing-box.exe 同目录随包，
           # 缺了 TUN 必失败，宁可构建报错也不发残包。
-          if (-not (Test-Path "$src/wintun.dll")) { Get-ChildItem $src; throw 'sing-box 官方包缺 wintun.dll，TUN 无法工作' }
-          Copy-Item "$src/wintun.dll" $dst
+          if (Test-Path "$src/wintun.dll") { Copy-Item "$src/wintun.dll" $dst }
+          else {
+            # sing-box 官方包不带 wintun.dll（内嵌），另从 wintun.net 官方下载随包
+            Invoke-WebRequest 'https://www.wintun.net/builds/wintun-0.14.1.zip' -OutFile wintun.zip
+            Expand-Archive wintun.zip -DestinationPath wintun-extract
+            Copy-Item 'wintun-extract/wintun/bin/amd64/wintun.dll' $dst
+          }
+          if (-not (Test-Path "$dst/wintun.dll")) { throw 'wintun.dll 未就位' }
           Copy-Item "$src/LICENSE" "$dst/SING-BOX-LICENSE"
       - name: 内置 Xray 核心（官方 v26.12.22，校验 SHA256）
         shell: pwsh
