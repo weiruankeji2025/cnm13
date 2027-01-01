@@ -404,7 +404,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _checkUpdate({bool silent = false}) async {
-    final result = await _bridge.checkUpdate('1.1.4');
+    final result = await _bridge.checkUpdate('1.1.5');
     if (!mounted) return;
     if (result == null) {
       if (!silent) _showMessage('已是最新版（或检查更新失败，网络不通时稍后再试）');
@@ -642,8 +642,15 @@ class _HomePageState extends State<HomePage> {
     try {
       final (ok, ms) = await _bridge.probeHealth();
       if (!mounted || !_connected) return;
+      // 安卓探活走本地 mixed 代理、绕过 TUN，测的不是用户流量
+      // 路径；探活偶发失败就 disconnect+connect 全量拆 VPN，
+      // Chrome 全部 socket 立即 ERR_CONNECTION_ABORTED（v1.1.4
+      // 真机「刚能打开后一秒就不行」嫌疑之一）。安卓只记状态
+      // 提示、绝不自动拆连接，重连由用户手动触发。
       final shouldReconnect = _health.record(ok,
-          ms: ms, allowReconnect: _tray?.windowVisible ?? true);
+          ms: ms,
+          allowReconnect: !Platform.isAndroid &&
+              (_tray?.windowVisible ?? true));
       setState(() {});
       if (shouldReconnect) {
         if (_autoReconnectAttempts >= 3) {
@@ -659,7 +666,9 @@ class _HomePageState extends State<HomePage> {
         try {
           await _bridge.connect(_selectedNode, request: _buildRequest());
           _health.reset();
-          if (_bridge.selfTestOk == true) _autoReconnectAttempts = 0;
+          // 不因自检通过清零重连计数：自检走 mixed、绿了不代表
+          // TUN 路径好，清零会让「失败→拆→自检绿→再失败」无限
+          // flap，上限形同虚设。计数只在用户手动连接时清零。
           if (mounted) {
             setState(() => _connected = true);
             _showMessage(_bridge.selfTestOk == false
@@ -778,6 +787,7 @@ class _HomePageState extends State<HomePage> {
         final restoreError = _bridge.proxyRestoreError;
         if (restoreError != null) _showError(CoreException(restoreError));
       } else {
+        _autoReconnectAttempts = 0; // 手动连接清零自动重连计数
         await _bridge.connect(_selectedNode, request: _buildRequest());
         if (!mounted) return;
         _resetLiveStats();
@@ -975,7 +985,7 @@ class _HomePageState extends State<HomePage> {
                         ),
                       ),
                       Text(
-                        'v1.1.4',
+                        'v1.1.5',
                         style: TextStyle(
                             fontSize: 11, color: scheme.onSurfaceVariant),
                       ),
@@ -4134,7 +4144,7 @@ class _HomePageState extends State<HomePage> {
               }),
               ListTile(
                 title: const Text('立即检查更新'),
-                subtitle: const Text('当前 v1.1.4'),
+                subtitle: const Text('当前 v1.1.5'),
                 trailing: const Icon(Icons.system_update_outlined),
                 onTap: () => _checkUpdate(),
               ),
@@ -4252,7 +4262,7 @@ class _HomePageState extends State<HomePage> {
               ),
               const SizedBox(height: 8),
               Text(
-                'cnm13 v1.1.4 · 威软科技多核心代理客户端\n'
+                'cnm13 v1.1.5 · 威软科技多核心代理客户端\n'
                 '核心 sing-box（GPL-3.0）+ Xray-core（MPL-2.0，Windows）\n'
                 '不内置节点、不卖节点，请自备订阅或节点链接。',
                 style: TextStyle(

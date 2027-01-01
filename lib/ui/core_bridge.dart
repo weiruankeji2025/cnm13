@@ -572,6 +572,9 @@ class RealCoreBridge implements CoreBridge {
           inbound.remove('interface_name');
           inbound.remove('strict_route');
           inbound.remove('stack');
+          // endpoint_independent_nat 只对 gVisor/mixed 栈有意义，
+          // 安卓 system 栈下是 no-op，删掉免误导排障（v1.1.5）。
+          inbound.remove('endpoint_independent_nat');
           // 安卓 TUN MTU 用 1500（桌面配置 9000 是 wintun 巨帧）：
           // 蜂窝/WiFi 底层 MTU 多为 1500 以下，9000 的 TUN 包在
           // system stack 下靠分片，部分 OEM/运营商网络分片黑洞，
@@ -579,6 +582,14 @@ class RealCoreBridge implements CoreBridge {
           inbound['mtu'] = 1500;
         }
       }
+      // 安卓 DNS 只回 IPv4（v1.1.5）：prefer_ipv4 仍返回 AAAA，
+      // Chrome Happy Eyeballs 可能先用 IPv6 建连，节点不支持
+      // IPv6 出站时新连接被 RST，表现为页面刚出随即
+      // ERR_CONNECTION_ABORTED，而走 IPv4 的 mixed 探活毫无
+      // 察觉（真连通却打不开）。TUN 双栈地址/路由保留防泄漏，
+      // 只是解析不给 AAAA。桌面不改（用户策略生效）。
+      final dns = config['dns'];
+      if (dns is Map) dns['strategy'] = 'ipv4_only';
       try {
         await _channel.invokeMethod('start', {
           'config': jsonEncode(config),
@@ -854,24 +865,52 @@ class RealCoreBridge implements CoreBridge {
       }
     }
 
-    await put('proxy', expected);
+    // 先 GET 回读、一致就不 PUT（v1.1.5）：旧版连接后无条件
+    // PUT 两个 selector，Clash API 切换 selector 可能中断存量
+    // 连接，用户刚打开的页面随即 ERR_CONNECTION_ABORTED。
+    // running 也不等于 Clash API 已监听：轮询就绪再操作，
+    // 失败必须明示、不能静默吞掉让旧缓存 selector 继续生效。
+    Future<String?> getNow(String selector) async {
+      try {
+        final req = await _clashClient.getUrl(Uri.parse(
+            'http://127.0.0.1:$_clashPort/proxies/${Uri.encodeComponent(selector)}'));
+        final resp = await req.close().timeout(const Duration(seconds: 2));
+        final body = await resp.transform(utf8.decoder).join();
+        if (resp.statusCode != 200) return null;
+        return (jsonDecode(body) as Map)['now'] as String?;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    Future<String?> enforce(String selector, String want) async {
+      String? now;
+      for (var i = 0; i < 10; i++) {
+        now = await getNow(selector);
+        if (now != null) break;
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      }
+      if (now == null) return '⚠ Clash API 未就绪，selector $selector 未校验';
+      if (now == want) return null; // 已一致，不 PUT、不打断连接
+      if (!await put(selector, want)) {
+        return '⚠ selector $selector 切换失败（实际 $now，所选 $want）';
+      }
+      final after = await getNow(selector);
+      if (after != null && after != want) {
+        return '⚠ selector 实际出口 $after 与所选 $want 不一致';
+      }
+      return null;
+    }
+
+    final notes = <String>[];
+    final topNote = await enforce('proxy', expected);
+    if (topNote != null) notes.add(topNote);
     final nodeTag = node.coreNode?.tag;
     if (manualGroupTag != null && nodeTag != null) {
-      await put(manualGroupTag, nodeTag);
+      final manualNote = await enforce(manualGroupTag, nodeTag);
+      if (manualNote != null) notes.add(manualNote);
     }
-    try {
-      final req = await _clashClient.getUrl(
-          Uri.parse('http://127.0.0.1:$_clashPort/proxies/proxy'));
-      final resp = await req.close().timeout(const Duration(seconds: 3));
-      final body = await resp.transform(utf8.decoder).join();
-      if (resp.statusCode == 200) {
-        final now = (jsonDecode(body) as Map)['now'] as String?;
-        if (now != null && now != expected) {
-          return '⚠ selector 实际出口 $now 与所选 $expected 不一致';
-        }
-      }
-    } catch (_) {}
-    return null;
+    return notes.isEmpty ? null : notes.join('；');
   }
 
   static String sanitizeLogLine(String line) => line

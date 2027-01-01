@@ -168,6 +168,9 @@ Map<String, dynamic> generateSingBoxConfig(
       'tag': 'proxy',
       'outbounds': proxyCandidates,
       if (proxyDefault != null) 'default': proxyDefault,
+      // 钉死不中断存量连接（v1.1.5）：selector 切换只影响新
+      // 连接，不打断正在加载的页面，不依赖核心默认值记忆。
+      'interrupt_exist_connections': false,
     },
     {
       'type': 'direct',
@@ -665,6 +668,8 @@ Map<String, dynamic> _groupOutbound(
       // 把全部节点挨个测一遍（费电、占带宽、Windows 上唤醒 CPU）；
       // 恢复使用时核心会重新测速选优。
       'idle_timeout': '30m',
+      // urltest 选优切换不中断存量连接（v1.1.5，同 selector）。
+      'interrupt_exist_connections': false,
     };
   }
   // 组内选中 id 失效（订阅刷新换 id）时回退全局选中，不能静默
@@ -677,6 +682,7 @@ Map<String, dynamic> _groupOutbound(
     'tag': group.tag,
     'outbounds': tags,
     'default': preferred?.tag ?? tags.first,
+    'interrupt_exist_connections': false,
   };
 }
 
@@ -699,6 +705,8 @@ Map<String, dynamic> _chainOutbound(
 
 /// 秒数转 sing-box duration 文本（整分钟用 m，否则 s）。
 String _intervalText(int seconds) {
-  final s = seconds < 10 ? 10 : seconds;
+  // 下限 60s（v1.1.5）：10s 级 urltest 会频繁对全部节点测速
+  // 并可能反复切换出口，页面加载中途新连接被打到另一出口。
+  final s = seconds < 60 ? 60 : seconds;
   return s % 60 == 0 ? '${s ~/ 60}m' : '${s}s';
 }

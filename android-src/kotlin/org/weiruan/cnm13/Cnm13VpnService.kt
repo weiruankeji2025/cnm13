@@ -114,7 +114,7 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
                     tempPath = context.cacheDir.absolutePath
                     fixAndroidStack = true
                     logMaxLines = 300L
-                    appVersion = "1.1.4"
+                    appVersion = "1.1.5"
                 })
                 setupDone = true
             }
@@ -305,6 +305,7 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
     }
 
     override fun onRevoke() {
+        appendCoreLog("[cnm13] onRevoke (VPN permission revoked)")
         // 不调 super（默认 stopSelf 会与 executor 任务并发销毁）；
         // 带 generation 校验，已有更新 START 时不误杀。
         val gen = generation
@@ -324,6 +325,7 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
     // ---- CommandServerHandler ----
     override fun serviceStop() {
+        appendCoreLog("[cnm13] serviceStop (core reload/close)")
         // 对齐 SFA：这是 reload/close 流程一环，只同步关 TUN fd
         // 与核心服务，不停 VpnService 本身、不关 CommandServer。
         // 旧版排队无条件 stopCore 会杀掉刚重连的新连接。
@@ -336,8 +338,13 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
     }
 
     override fun serviceReload() {
+        appendCoreLog("[cnm13] serviceReload requested by core")
+        // 已停止时不复活（v1.1.5）：旧版 gen=-1 绕过状态机，
+        // 停止后迟到的 reload 能把服务重新拉起。
+        if (state != "running") return
         val config = lastConfig ?: return
-        safeExecute { startCore(config, lastNodeName, -1) }
+        val gen = generation
+        safeExecute { startCore(config, lastNodeName, -1, gen) }
     }
 
     override fun getSystemProxyStatus(): SystemProxyStatus =
@@ -535,6 +542,11 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
             .build()
         val callback = object : ConnectivityManager.NetworkCallback() {
+            // 上次已上报给核心的 (接口名, 索引, metered)，去重用。
+            private var reportedName: String? = null
+            private var reportedIndex: Int = -1
+            private var reportedMetered: Boolean = false
+
             override fun onAvailable(network: Network) = report(network)
             override fun onLinkPropertiesChanged(
                 network: Network,
@@ -545,9 +557,30 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
             override fun onLost(network: Network) {
                 if (network != defaultNetwork) return
+                appendCoreLog("[cnm13] default network lost: $defaultInterfaceName")
                 defaultNetwork = null
+                // 先找替补物理网络（WiFi 掉线还有蜂窝等），有就直接
+                // 切过去；旧版无条件报空接口，核心暂停/重置出站，
+                // 存量连接全 abort。best-matching 的 onAvailable
+                // 随后也会来，去重保证不重复上报。
+                val fallback = runCatching {
+                    cm.allNetworks.firstOrNull { candidate ->
+                        if (candidate == network) return@firstOrNull false
+                        val caps = cm.getNetworkCapabilities(candidate)
+                            ?: return@firstOrNull false
+                        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                            !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                            cm.getLinkProperties(candidate)?.interfaceName != null
+                    }
+                }.getOrNull()
+                if (fallback != null) {
+                    report(fallback)
+                    return
+                }
                 defaultInterfaceName = ""
                 defaultInterfaceIndex = -1
+                reportedName = ""
+                reportedIndex = -1
                 runCatching { setUnderlyingNetworks(null) }
                 listener.updateDefaultInterface("", -1, false, false)
             }
@@ -559,33 +592,46 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 if (network == defaultNetwork) report(network)
             }
 
-            private fun report(network: Network) {
+            private fun report(network: Network, attempt: Int = 0) {
+                if (interfaceListener !== listener) return
                 val caps = cm.getNetworkCapabilities(network)
                 if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) return
-                // 接口名/索引可能晚于 onAvailable 就绪，重试但不
-                // Thread.sleep 堵回调/核心线程：延时后复查仍是当前
-                // listener 且网络未 lost 再报。
-                for (times in 0 until 10) {
-                    val name = cm.getLinkProperties(network)?.interfaceName
-                    val index = name?.let {
-                        runCatching {
-                            java.net.NetworkInterface.getByName(it)?.index ?: -1
-                        }.getOrDefault(-1)
-                    } ?: -1
-                    if (name != null && index >= 0) {
-                        defaultNetwork = network
-                        defaultInterfaceName = name
-                        defaultInterfaceIndex = index
-                        runCatching { setUnderlyingNetworks(arrayOf(network)) }
-                        val metered = caps?.hasCapability(
-                            NetworkCapabilities.NET_CAPABILITY_NOT_METERED
-                        ) == false
-                        listener.updateDefaultInterface(name, index, metered, false)
-                        return
+                val name = cm.getLinkProperties(network)?.interfaceName
+                val index = name?.let {
+                    runCatching {
+                        java.net.NetworkInterface.getByName(it)?.index ?: -1
+                    }.getOrDefault(-1)
+                } ?: -1
+                if (name == null || index < 0) {
+                    // 接口名/索引可能晚于 onAvailable 就绪：延时重试，
+                    // 不 Thread.sleep 堵回调线程（旧版 sleep 会拖住
+                    // onLost 等后续回调，接口切换被延迟堆积）。
+                    if (attempt < 10) {
+                        callbackHandler.postDelayed({ report(network, attempt + 1) }, 50)
                     }
-                    if (interfaceListener !== listener) return
-                    Thread.sleep(20)
+                    return
                 }
+                val metered = caps?.hasCapability(
+                    NetworkCapabilities.NET_CAPABILITY_NOT_METERED
+                ) == false
+                defaultNetwork = network
+                // 去重（v1.1.5）：onCapabilitiesChanged 触发极频繁
+                // （信号/带宽估计都触发），旧版每次都
+                // updateDefaultInterface + setUnderlyingNetworks，
+                // 核心把每次上报当接口变化重置出站连接，表现为
+                // 连上能打开、后一秒 ERR_CONNECTION_ABORTED。
+                // (名,索引,metered) 没变就什么都不做。
+                if (name == reportedName && index == reportedIndex &&
+                    metered == reportedMetered
+                ) return
+                reportedName = name
+                reportedIndex = index
+                reportedMetered = metered
+                defaultInterfaceName = name
+                defaultInterfaceIndex = index
+                appendCoreLog("[cnm13] default interface -> $name ($index) metered=$metered")
+                runCatching { setUnderlyingNetworks(arrayOf(network)) }
+                listener.updateDefaultInterface(name, index, metered, false)
             }
         }
         networkCallback = callback
@@ -596,22 +642,19 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 cm.requestNetwork(request, callback)
             else -> cm.registerNetworkCallback(request, callback)
         }
-        // 初始默认网络：activeNetwork 在 VPN 已起时是 VPN 本身，
-        // 必须过滤 TRANSPORT_VPN，否则核心把 tun 当默认接口。
-        cm.activeNetwork?.let { network ->
-            val caps = cm.getNetworkCapabilities(network)
-            if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true &&
-                caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) == true
-            ) {
-                callback.onAvailable(network)
-            }
-        }
+        // 不手动报 activeNetwork（v1.1.5）：best-matching/request
+        // 注册后本就立即回调 onAvailable；手动再报一次会重复上报，
+        // 还可能把 active 的蜂窝覆盖到 best-matching 的 WiFi 之上，
+        // 之后 WiFi 回调因 network != defaultNetwork 全被忽略、
+        // 状态错位无法自愈。
     }
 
     override fun closeDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
         if (interfaceListener !== listener) return
         interfaceListener = null
         defaultNetwork = null
+        defaultInterfaceName = ""
+        defaultInterfaceIndex = -1
         runCatching { setUnderlyingNetworks(null) }
         networkCallback?.let {
             runCatching {
@@ -628,19 +671,7 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
         // flags 恒 0，核心可用接口列表恒为空，auto_detect_interface
         // 出站绑定找不到接口（v1.1.0 规则集下载已报过
         // "no available network interface"，v1.1.3 表现为已连接但
-        // 所有节点转发 RST、流量 0，换节点一样）。必须填 flags，
-        // 且只暴露 ConnectivityManager 认定有 INTERNET 的物理网络
-        // 接口，避免把 dummy/P2P/不活跃蜂窝喂给核心当出站候选。
-        val cm = getSystemService(ConnectivityManager::class.java)
-        val internetNames = mutableSetOf<String>()
-        runCatching {
-            for (network in cm.allNetworks) {
-                val caps = cm.getNetworkCapabilities(network) ?: continue
-                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
-                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
-                cm.getLinkProperties(network)?.interfaceName?.let { internetNames.add(it) }
-            }
-        }
+        // 所有节点转发 RST、流量 0，换节点一样）。必须填 flags。
         val items = mutableListOf<NetworkInterface>()
         val enumeration = runCatching {
             java.net.NetworkInterface.getNetworkInterfaces()
@@ -651,7 +682,11 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
             if (!runCatching { element.isUp }.getOrDefault(false)) continue
             if (element.name.startsWith("tun")) continue
             if (myTunName != null && element.name == myTunName) continue
-            if (internetNames.isNotEmpty() && element.name !in internetNames) continue
+            // 不做 INTERNET 白名单过滤（v1.1.5，对齐 SFA）：白名单
+            // 集合随 VPN 建立/蜂窝待机抖动，核心每次接口更新调
+            // getInterfaces，列表来回变 = 又一次「接口变更」reset。
+            // 只排除 loopback/tun/自家 TUN，核心按 flags 自己过滤，
+            // 同一物理状态下返回完全一致。
             items.add(NetworkInterface().apply {
                 name = element.name
                 index = element.index
@@ -662,13 +697,15 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
                     element.interfaceAddresses.mapNotNull { ia ->
                         runCatching {
                             val plain = InetAddress.getByAddress(ia.address.address)
-                                .hostAddress ?: return@runCatching null
+                                .hostAddress?.substringBefore('%')
+                                ?: return@runCatching null
                             "$plain/${ia.networkPrefixLength}"
                         }.getOrNull()
                     }
                 )
             })
         }
+        items.sortBy { it.index }
         return NetworkInterfaceListIterator(items)
     }
 

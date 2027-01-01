@@ -1,5 +1,20 @@
 # 更新日志
 
+## v1.1.5（2027-01-01）安卓连上后很快断增量修复（guo 补丁）
+
+- guo 真机测 v1.1.4：绕过大陆真连通探活 187ms，刚能打开
+  github 后一秒 Chrome ERR_CONNECTION_ABORTED、流量 0。
+- 头号根因：默认接口通知风暴，onCapabilitiesChanged 极频繁
+  触发且每次无去重上报 updateDefaultInterface +
+  setUnderlyingNetworks，核心当接口变化重置出站、存量连接
+  被 abort。现上报去重、删重复初始报告、onLost 先找替补
+  物理网络、getInterfaces 去 INTERNET 白名单过滤对齐 SFA。
+- 安卓探活失败只提示、绝不自动拆 VPN，自动重连计数不因
+  自检通过清零；selector 先回读一致不 PUT 并轮询 API 就绪；
+  安卓 DNS ipv4_only；selector/urltest 钉死不打断存量连接、
+  urltest 间隔下限 60s。新增 v115 单测。
+- 未真机验证，CI 编译/单测为第一道验证，待 guo 复测。
+
 ## v1.1.4（2027-01-01）安卓两节点不通增量修复（guo 补丁）
 
 - guo 真机测 v1.1.3 两节点都不通。头号根因：
