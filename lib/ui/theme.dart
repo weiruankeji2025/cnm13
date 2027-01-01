@@ -267,14 +267,13 @@ abstract final class AppTheme {
     final inputRadius =
         BorderRadius.circular(tokens.buttonRadius.clamp(8, 20).toDouble());
     return ThemeData(
-      useMaterial3: true,
       colorScheme: scheme,
       scaffoldBackgroundColor: scaffold,
       visualDensity: tokens.style == core.AppThemeStyle.minimal
           ? VisualDensity.comfortable
           : VisualDensity.standard,
       extensions: [tokens],
-      appBarTheme: AppBarTheme(
+      appBarTheme: AppBarThemeData(
         backgroundColor: tokens.glassCard ? Colors.transparent : scaffold,
         foregroundColor: scheme.onSurface,
         elevation: 0,
@@ -325,7 +324,7 @@ abstract final class AppTheme {
           shape: RoundedRectangleBorder(borderRadius: btn),
         ),
       ),
-      inputDecorationTheme: InputDecorationTheme(
+      inputDecorationTheme: InputDecorationThemeData(
         filled: true,
         fillColor: scheme.surface,
         border: OutlineInputBorder(
