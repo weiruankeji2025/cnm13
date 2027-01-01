@@ -1,5 +1,6 @@
 name: cover-v115
-on: workflow_dispatch
+on:
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
@@ -7,48 +8,39 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: generate cover
+      - name: Generate cover-v115.png
         run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk > /dev/null
           pip install -q pillow
-          python3 - <<'PY'
-          import os
+          python3 <<'PY'
           from PIL import Image, ImageDraw, ImageFont
-          W,H=1200,630
-          top=(10,17,40); bot=(30,64,175)
-          img=Image.new('RGB',(W,H))
-          d=ImageDraw.Draw(img)
-          for y in range(H):
-              t=y/H
-              d.line([(0,y),(W,y)],fill=tuple(int(top[i]+(bot[i]-top[i])*t) for i in range(3)))
-          for x,y,r in [(1050,110,190),(1130,500,140),(90,560,120)]:
-              d.ellipse([x-r,y-r,x+r,y+r],outline=(59,130,246),width=2)
-          d.rounded_rectangle([60,60,430,118],radius=29,fill=(37,99,235))
-          font_bold='/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
-          font_reg='/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
-          cjk=None
-          for p in ['/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc','/usr/share/fonts/truetype/noto/NotoSansCJK-Bold.ttc']:
-              if os.path.exists(p): cjk=p; break
-          if cjk is None:
-              import subprocess; subprocess.run(['sudo','apt-get','install','-y','-q','fonts-noto-cjk'],check=False)
-              for p in ['/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc','/usr/share/fonts/truetype/noto/NotoSansCJK-Bold.ttc']:
-                  if os.path.exists(p): cjk=p; break
-          f_pill=ImageFont.truetype(font_bold,30)
-          d.text((92,74),'FREE \u00b7 \u5f00\u6e90',font=ImageFont.truetype(cjk,30) if cjk else f_pill,fill=(255,255,255))
-          d.text((60,170),'cnm13',font=ImageFont.truetype(font_bold,150),fill=(255,255,255))
-          d.text((62,345),'v1.1.5',font=ImageFont.truetype(font_bold,96),fill=(147,197,253))
-          sub='\u591a\u6838\u5fc3\u4ee3\u7406\u5ba2\u6237\u7aef \u00b7 Windows / Android / iOS / \u9e3f\u8499'
-          d.text((64,480),sub,font=ImageFont.truetype(cjk,40) if cjk else ImageFont.truetype(font_reg,40),fill=(219,234,254))
-          sub2='\u8fde\u4e0a\u540e\u5f88\u5feb\u65ad\u589e\u91cf\u4fee\u590d\uff08guo\u8865\u4e01\uff09\u00b7 \u672a\u771f\u673a\u9a8c\u8bc1\u7b49\u590d\u6d4b \u00b7 \u5a01\u8f6f\u79d1\u6280'
-          d.text((64,540),sub2,font=ImageFont.truetype(cjk,34) if cjk else ImageFont.truetype(font_reg,34),fill=(191,219,254))
+          import os, glob
+          W,H=1200,300
+          img=Image.new('RGB',(W,H),(10,16,38))
+          d=ImageDraw.Draw(img,'RGBA')
+          for x in range(W):
+              t=x/W
+              d.line([(x,0),(x,H)],fill=(int(10+30*t),int(16+40*t),int(38+90*t)))
+          for i in range(14):
+              x=760+i*34; d.ellipse([x,-120+i*8,x+260,140+i*8],outline=(90,170,255,45),width=2)
+          F=sorted(glob.glob('/usr/share/fonts/**/NotoSansCJK*',recursive=True))[0]
+          def font(s): return ImageFont.truetype(F,s)
+          d.rounded_rectangle([56,52,150,146],radius=22,fill=(37,99,235))
+          d.text((103,99),'13',font=font(44),fill='white',anchor='mm')
+          d.text((176,58),'cnm13 多核心代理客户端',font=font(52),fill='white')
+          d.text((178,128),'v1.1.5 guo 修复 · 等复测',font=font(34),fill=(147,197,253))
+          d.text((178,190),'Windows / Android / iOS / 鸿蒙四端 · 威软科技制作',font=font(28),fill=(203,225,255))
+          d.rounded_rectangle([930,96,1144,204],radius=54,fill=(245,158,11))
+          d.text((1037,150),'v1.1.5',font=font(52),fill=(30,20,0),anchor='mm')
           os.makedirs('dist/v1.1.5',exist_ok=True)
           img.save('dist/v1.1.5/cover-v115.png')
-          print('saved',os.path.getsize('dist/v1.1.5/cover-v115.png'))
+          print('saved')
           PY
-      - name: commit cover
+          ls -lh dist/v1.1.5/cover-v115.png
+      - name: Commit cover
         run: |
-          git config user.name github-actions[bot]
-          git config user.email github-actions[bot]@users.noreply.github.com
-          git add dist/v1.1.5/cover-v115.png
-          git commit -m "cover: cnm13 v1.1.5 banner" || echo nothing
-          git pull --rebase origin main
-          git push
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add -f dist/v1.1.5/cover-v115.png
+          git commit -m 'dist: cover-v115.png' || echo 'no change'
+          git pull --rebase origin main && git push origin HEAD:main
