@@ -1,0 +1,46 @@
+name: cover-v114
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  cover:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate cover-v114.png
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk > /dev/null
+          pip install -q pillow
+          python3 <<'PY'
+          from PIL import Image, ImageDraw, ImageFont
+          import os, glob
+          W,H=1200,300
+          img=Image.new('RGB',(W,H),(10,16,38))
+          d=ImageDraw.Draw(img,'RGBA')
+          for x in range(W):
+              t=x/W
+              d.line([(x,0),(x,H)],fill=(int(10+30*t),int(16+40*t),int(38+90*t)))
+          for i in range(14):
+              x=760+i*34; d.ellipse([x,-120+i*8,x+260,140+i*8],outline=(90,170,255,45),width=2)
+          F=sorted(glob.glob('/usr/share/fonts/**/NotoSansCJK*',recursive=True))[0]
+          def font(s): return ImageFont.truetype(F,s)
+          d.rounded_rectangle([56,52,150,146],radius=22,fill=(37,99,235))
+          d.text((103,99),'13',font=font(44),fill='white',anchor='mm')
+          d.text((176,58),'cnm13 多核心代理客户端',font=font(52),fill='white')
+          d.text((178,128),'v1.1.4 guo 修复 · 等复测',font=font(34),fill=(147,197,253))
+          d.text((178,190),'Windows / Android / iOS / 鸿蒙四端 · 威软科技制作',font=font(28),fill=(203,225,255))
+          d.rounded_rectangle([930,96,1144,204],radius=54,fill=(245,158,11))
+          d.text((1037,150),'v1.1.4',font=font(52),fill=(30,20,0),anchor='mm')
+          os.makedirs('dist/v1.1.4',exist_ok=True)
+          img.save('dist/v1.1.4/cover-v114.png')
+          print('saved')
+          PY
+          ls -lh dist/v1.1.4/cover-v114.png
+      - name: Commit cover
+        run: |
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add -f dist/v1.1.4/cover-v114.png
+          git commit -m 'dist: cover-v114.png' || echo 'no change'
+          git pull --rebase origin main && git push origin HEAD:main
