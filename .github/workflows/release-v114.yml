@@ -1,0 +1,53 @@
+name: release-v114
+on: workflow_dispatch
+permissions:
+  contents: write
+  actions: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: download artifacts from CI run 53159331888
+        uses: actions/download-artifact@v4
+        with:
+          run-id: 53159331888
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: artifacts
+      - name: flatten to 6 assets
+        run: |
+          mkdir -p release-assets
+          find artifacts -type f \( -name '*.apk' -o -name '*.exe' -o -name '*.zip' -o -name '*.sha256' \) -exec cp -v {} release-assets/ \;
+          ls -la release-assets/
+          test "$(ls release-assets | wc -l)" -eq 6
+      - name: write release notes
+        run: |
+          cat > notes.md <<'EOF'
+          ## cnm13 v1.1.4 (2027-01-01)
+
+          本版针对 guo 反馈与全链路审查做修复（guo 补丁）：Android getInterfaces 按 flags 过滤接口、selector 候选去重与分组过滤、日志尾部只取末尾 500 行、解析空字段容错。核心测试 196 项全过，CI run 53159331888 三 job 全绿（analyze-and-test / android / windows）。
+
+          > ⚠️ 重要说明：guo 修复尚未真机验证，未做 Android / Windows 真机复测；请等待复测结果后再确认修复效果，遇到问题请反馈日志。
+
+          ### 下载
+
+          | 平台 | 文件 | 说明 |
+          |---|---|---|
+          | Windows | `cnm13-1.1.4-windows-x64-setup.exe` | 安装版（推荐），SHA256 见同名 `.sha256` |
+          | Windows | `cnm13-1.1.4-windows-x64.zip` | 便携版，解压即用 |
+          | Android | `cnm13-1.1.4-android-arm64-v8a.apk` | 64 位 ARM（绝大多数手机） |
+          | Android | `cnm13-1.1.4-android-armeabi-v7a.apk` | 32 位 ARM（老设备） |
+          | Android | `cnm13-1.1.4-android-x86_64.apk` | x86_64（模拟器/平板） |
+
+          iOS / 鸿蒙为源码工程，未签名 IPA / HAP 不在本 Release 提供。
+          EOF
+          cat notes.md
+      - name: create release v1.1.4 (latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create v1.1.4 release-assets/* \
+            --title "cnm13 v1.1.4 — guo 修复（未真机验证，等复测）" \
+            --notes-file notes.md \
+            --latest
+          gh release view v1.1.4 --json tagName,name,isLatest,assets --jq '{tag:.tagName,name:.name,isLatest:.isLatest,assets:[.assets[].name]}'
