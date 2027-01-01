@@ -34,10 +34,10 @@ jobs:
 
           ## 下载
           - Windows 安装版：`cnm13-setup-v1.1.5.exe`（+ `.sha256` 校验）
-          - Windows 便携版：`cnm13-windows-v1.1.5.zip`
-          - Android arm64（绝大多数手机）：`app-arm64-v8a-release.apk`
-          - Android 32 位：`app-armeabi-v7a-release.apk`
-          - Android x86_64（模拟器）：`app-x86_64-release.apk`
+          - Windows 便携版：`cnm13-windows-x64.zip`
+          - Android arm64（绝大多数手机）：`cnm13-android-arm64-v8a.apk`
+          - Android 32 位：`cnm13-android-armeabi-v7a.apk`
+          - Android x86_64（模拟器）：`cnm13-android-x86_64.apk`
 
           ## 验证
           CI run 53162831056 三 job 全绿（analyze-and-test / android / windows）：https://github.com/weiruankeji2025/cnm13/actions/runs/53162831056
