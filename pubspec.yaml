@@ -1,7 +1,7 @@
 name: cnm13
 description: "cnm13 — 威软科技多核心代理客户端"
 publish_to: "none"
-version: 1.1.0+24
+version: 1.1.1+25
 
 environment:
   sdk: ^3.5.0
@@ -38,3 +38,7 @@ flutter:
     - assets/logo.png
     # Windows 托盘图标（v0.6.0，运行时解到临时目录供 LoadImageW 读取）。
     - assets/logo.ico
+    # 内置规则集（v1.1.1，SagerNet 官方 .srs 共约108KB，启动零网络依赖）
+    - assets/rules/geosite-cn.srs
+    - assets/rules/geoip-cn.srs
+    - assets/rules/geosite-category-ads-all.srs

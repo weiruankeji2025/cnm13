@@ -27,6 +27,21 @@ class ConfigOptions {
   /// （如 Windows 装在 Program Files），应传可写目录下的绝对路径。
   final String? cacheFilePath;
 
+  /// 本地规则集目录（v1.1.1）：geosite-cn.srs / geoip-cn.srs /
+  /// geosite-category-ads-all.srs 随包分发、启动前由上层释放到此目录，
+  /// 配置用 local 类型 rule_set，启动零网络依赖。null 时退回远程
+  /// rule_set（旧行为，仅测试/未释放时）。
+  /// 背景：远程规则集在 TUN/代理起来前经 detour 拉 GitHub，安卓上
+  /// 平台接口未就绪报 no available network interface 直接连接失败
+  /// （guo 2027-01-01 v1.1.0 真机实测）；成熟客户端（sing-box 官方/
+  /// NekoBox）规则集均本地内置/缓存，不在启动路径上远程拉取。
+  final String? ruleSetDir;
+
+  /// 规则集是否可用（v1.1.1 兜底）：本地文件缺失/损坏时上层传 false，
+  /// 绕过大陆/规则模式降级为全局（不带 rule_set 引用）照常启动，
+  /// 并由上层提示用户，而不是直接连接失败。
+  final bool ruleSetsEnabled;
+
   /// 允许局域网连接：mixed 入站监听 0.0.0.0（默认只听回环）。
   final bool allowLan;
 
@@ -62,7 +77,9 @@ class ConfigOptions {
       this.clashApiPort = 9090,
       this.tcpFastOpen = false,
       this.multiplex = false,
-      this.cacheFilePath});
+      this.cacheFilePath,
+      this.ruleSetDir,
+      this.ruleSetsEnabled = true});
 }
 
 /// Generate sing-box config JSON (as Map) from nodes + selected + mode.
@@ -92,6 +109,12 @@ Map<String, dynamic> generateSingBoxConfig(
     }
   }
   final chainOn = chain != null && chain.enabled;
+  // 规则集不可用时绕过大陆/规则降级全局：不引用 rule_set，
+  // 否则核心初始化 rule-set 失败整机起不来。
+  final effectiveMode = (!options.ruleSetsEnabled &&
+          (mode == ProxyMode.bypassCn || mode == ProxyMode.rule))
+      ? ProxyMode.global
+      : mode;
 
   final groupOutbounds = [
     for (final g in groups) _groupOutbound(g, nodes, selectedId),
@@ -174,12 +197,12 @@ Map<String, dynamic> generateSingBoxConfig(
     // 长时间空白加载（google.com 打不开典型症状），成熟客户端
     // （Clash 系）普遍默认 block quic。直连模式不拦。排在自定义
     // 规则之后：用户显式指定的域名/IP 分流优先于通用 QUIC 阻断。
-    if (options.udpEnabled && mode != ProxyMode.direct)
+    if (options.udpEnabled && effectiveMode != ProxyMode.direct)
       {'network': 'udp', 'port': 443, 'outbound': 'block'},
     {'ip_is_private': true, 'outbound': 'direct'},
   ];
   String finalOut;
-  switch (mode) {
+  switch (effectiveMode) {
     case ProxyMode.global:
       finalOut = 'proxy';
     case ProxyMode.direct:
@@ -235,14 +258,14 @@ Map<String, dynamic> generateSingBoxConfig(
       // （快、且拿到国内 CDN 就近 IP），其余走远程 DoH 经代理
       // （防污染、按出口地理位置解析）。全局模式不分流、直连模式全本地，
       // 且这两种模式不带规则集，dns rules 引了会让核心起不来。
-      if (mode == ProxyMode.bypassCn || mode == ProxyMode.rule)
+      if (effectiveMode == ProxyMode.bypassCn || effectiveMode == ProxyMode.rule)
         'rules': [
           {
             'rule_set': ['geosite-cn'],
             'server': 'dns-local'
           },
         ],
-      'final': mode == ProxyMode.direct ? 'dns-local' : 'dns-remote',
+      'final': effectiveMode == ProxyMode.direct ? 'dns-local' : 'dns-remote',
       // 优先 IPv4：国内很多网络 IPv6 不通/很慢，AAAA 排前面会拖慢首连；
       // 不用 ipv4_only，避免 IPv6-only 站点直接打不开。
       'strategy': options.dnsStrategy,
@@ -283,23 +306,29 @@ Map<String, dynamic> generateSingBoxConfig(
     // 只带本模式真正引用的远程规则集：全局/直连不带，
     // 否则核心启动要先经代理下载规则集，节点不通就整机起不来
     // （2026-12-29 本机实测 FATAL）。
-    if (mode == ProxyMode.bypassCn || mode == ProxyMode.rule)
+    if (options.ruleSetDir == null &&
+        (effectiveMode == ProxyMode.bypassCn || effectiveMode == ProxyMode.rule))
       'http_clients': [
         {'tag': 'rule-set-client', 'detour': 'proxy'},
       ],
     'route': {
       'rules': rules,
-      if (mode == ProxyMode.bypassCn || mode == ProxyMode.rule)
+      if (effectiveMode == ProxyMode.bypassCn || effectiveMode == ProxyMode.rule)
         'rule_set': [
           _ruleSet('geosite-cn',
-              'https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs'),
+              'https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs',
+              options.ruleSetDir),
           _ruleSet('geoip-cn',
-              'https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs'),
-          if (mode == ProxyMode.rule)
+              'https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs',
+              options.ruleSetDir),
+          if (effectiveMode == ProxyMode.rule)
             _ruleSet('geosite-category-ads-all',
-                'https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs'),
+                'https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs',
+                options.ruleSetDir),
         ],
-      if (mode == ProxyMode.bypassCn || mode == ProxyMode.rule)
+      if (options.ruleSetDir == null &&
+          (effectiveMode == ProxyMode.bypassCn ||
+              effectiveMode == ProxyMode.rule))
         'default_http_client': 'rule-set-client',
       'final': finalOut,
       'auto_detect_interface': true,
@@ -313,8 +342,17 @@ Map<String, dynamic> generateSingBoxConfig(
 /// 本地 DNS 解析器（dial/route 共用）：直连解析、优先 IPv4。
 const _localResolver = {'server': 'dns-local', 'strategy': 'prefer_ipv4'};
 
-Map<String, dynamic> _ruleSet(String tag, String url) => {
-      'type': 'remote',
+Map<String, dynamic> _ruleSet(String tag, String url, String? localDir) =>
+    localDir != null
+        ? {
+            // 本地内置规则集（v1.1.1）：启动零网络依赖。
+            'type': 'local',
+            'tag': tag,
+            'format': 'binary',
+            'path': '$localDir/$tag.srs',
+          }
+        : {
+            'type': 'remote',
       'tag': tag,
       'format': 'binary',
       'url': url,
@@ -322,8 +360,8 @@ Map<String, dynamic> _ruleSet(String tag, String url) => {
       // 7 天更新一次足够（geosite/geoip 变化慢）；1d 会频繁经代理
       // 拉几 MB 规则集，抢带宽且节点慢时拖启动。有 cache_file 落盘，
       // 重启直接用缓存、后台到期才更新。
-      'update_interval': '7d',
-    };
+            'update_interval': '7d',
+          };
 
 Map<String, dynamic> _outbound(ProxyNode n, ConfigOptions options) {
   final base = <String, dynamic>{

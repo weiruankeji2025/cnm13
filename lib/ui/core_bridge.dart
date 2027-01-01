@@ -246,6 +246,11 @@ class RealCoreBridge implements CoreBridge {
 
   String? _connectionStatus;
   String? _androidFilesDir;
+
+  /// 本地规则集目录（v1.1.1 内置 .srs 释放后）；null 表示释放失败，
+  /// 绕过大陆/规则模式降级全局启动并提示，不直接连接失败。
+  String? _ruleSetDir;
+  bool _ruleSetsReady = false;
   bool? _selfTestOk;
   WindowsSystemProxy? _systemProxy;
 
@@ -385,6 +390,45 @@ class RealCoreBridge implements CoreBridge {
     _tun = tun;
   }
 
+  /// 释放随包内置规则集到可写目录（v1.1.1）：geosite-cn / geoip-cn /
+  /// geosite-category-ads-all 三个 .srs 共约 108KB，启动零网络依赖。
+  /// 校验 SRS 魔数与大小，损坏/缺失返回 false 走降级全局。
+  Future<bool> _ensureRuleSets() async {
+    if (_ruleSetsReady && _ruleSetDir != null) return true;
+    try {
+      final base = Platform.isAndroid && _androidFilesDir != null
+          ? _androidFilesDir!
+          : _configDir().path;
+      final dir = Directory('$base${Platform.pathSeparator}rules');
+      await dir.create(recursive: true);
+      for (final name in const [
+        'geosite-cn',
+        'geoip-cn',
+        'geosite-category-ads-all',
+      ]) {
+        final data = await rootBundle.load('assets/rules/$name.srs');
+        final bytes = data.buffer.asUint8List();
+        // SRS 魔数 'SRS' + 版本字节，防空文件/损坏包混入。
+        if (bytes.length < 1024 ||
+            bytes[0] != 0x53 ||
+            bytes[1] != 0x52 ||
+            bytes[2] != 0x53) {
+          return false;
+        }
+        final file = File('${dir.path}${Platform.pathSeparator}$name.srs');
+        if (!await file.exists() || await file.length() != bytes.length) {
+          await file.writeAsBytes(bytes, flush: true);
+        }
+      }
+      _ruleSetDir = dir.path;
+      _ruleSetsReady = true;
+      return true;
+    } catch (_) {
+      _ruleSetDir = null;
+      return false;
+    }
+  }
+
   Map<String, dynamic> _configFor(
     NodeItem node, {
     required bool tun,
@@ -458,6 +502,9 @@ class RealCoreBridge implements CoreBridge {
                   ? null
                   : '$_androidFilesDir/cache.db')
               : '${_configDir().path}${Platform.pathSeparator}cache.db',
+          // 本地内置规则集（v1.1.1）；释放失败降级全局不带规则集。
+          ruleSetDir: _ruleSetDir,
+          ruleSetsEnabled: _ruleSetDir != null,
         ),
         groups: request?.groups ?? const [],
         activeGroupId: request?.activeGroupId,
@@ -488,6 +535,11 @@ class RealCoreBridge implements CoreBridge {
             await _channel.invokeMethod<String>('filesDir');
       } catch (_) {
         _androidFilesDir = null;
+      }
+      final rulesOk = await _ensureRuleSets();
+      if (!rulesOk &&
+          (_mode == ProxyMode.bypassMainland || _mode == ProxyMode.rule)) {
+        _connectionStatus = '规则集文件缺失，已降级全局模式连接（国内流量也走代理）';
       }
       final config = _configFor(node, tun: true, request: request);
       // 安卓 TUN 由 VpnService 管理：interface_name/strict_route 是
@@ -585,6 +637,13 @@ class RealCoreBridge implements CoreBridge {
     final configPath =
         '${_configDir().path}${Platform.pathSeparator}'
         '${kind == core.CoreKind.xray ? 'xray-config.json' : 'config.json'}';
+    if (kind != core.CoreKind.xray) {
+      final rulesOk = await _ensureRuleSets();
+      if (!rulesOk &&
+          (_mode == ProxyMode.bypassMainland || _mode == ProxyMode.rule)) {
+        _connectionStatus = '规则集文件缺失，已降级全局模式连接（国内流量也走代理）';
+      }
+    }
     final config = _configFor(node, tun: _tun, request: request);
     final (ok, out) = await process.writeAndCheck(configPath, config);
     if (!ok) {

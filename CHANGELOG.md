@@ -1,5 +1,28 @@
 # 更新日志
 
+## v1.1.1（2027-01-01）安卓连接失败紧急修复：规则集内置
+
+- guo 真机实测 v1.1.0 安卓：不闪退、M 版主页正常，但「绕过
+  大陆」模式点连接报「移动核心启动失败：start router:
+  initialize rule-set geosite-cn/geoip-cn 拉 raw.githubusercontent
+  .srs 时 no available network interface」。根因：远程规则集在
+  TUN/代理起来前经 detour 拉 GitHub，安卓平台接口未就绪/国内
+  拉不到，核心初始化直接失败。
+- 修法（借鉴 sing-box 官方客户端/NekoBox 本地规则集做法）：
+  geosite-cn.srs、geoip-cn.srs、geosite-category-ads-all.srs
+  随包内置（SagerNet/sing-geosite、sing-geoip 官方 rule-set
+  分支，2027-01-01 取，三文件共约 108KB），启动前释放到
+  应用目录并校验 SRS 魔数，配置改 local 类型 rule_set，
+  启动零网络依赖；Windows 桌面端同修。更新方式：发版时
+  重新下载官方 .srs 覆盖 assets/rules/ 并核 SHA256（见
+  assets/rules/README.md）。
+- 兜底：规则集文件缺失/损坏时绕过大陆/规则模式降级全局
+  照常连接并提示，不再直接连接失败。
+- 同类排查：启动期远程依赖只剩远程 DNS（经代理，失败不阻
+  启动）与订阅/检查更新（用户触发，非启动路径）；Xray 的
+  geoip/geosite .dat 本就随包。
+- 未真机验证：安卓连接（招募复测）、鸿蒙编译。
+
 ## v1.1.0（2027-01-01）M 混搭版 UI + 安卓闪退修复
 
 - 安卓点连接闪退修复：AndroidManifest 前台服务声明了

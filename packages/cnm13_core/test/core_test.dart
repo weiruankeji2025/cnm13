@@ -306,6 +306,23 @@ proxies:
       expect(((c['route'] as Map)['rule_set'] as List).length, 2);
       expect((c['route'] as Map)['default_http_client'], 'rule-set-client');
     });
+    test('v1.1.1 本地规则集：local 类型零网络，缺失降级全局', () {
+      final nodes = [parseShareLink('trojan://pw@a.example.com:443#A')!];
+      final c = generateSingBoxConfig(nodes, null, ProxyMode.bypassCn,
+          options: const ConfigOptions(ruleSetDir: '/data/rules'));
+      final sets = ((c['route'] as Map)['rule_set'] as List).cast<Map>();
+      expect(sets.length, 2);
+      expect(sets.every((e) => e['type'] == 'local'), isTrue);
+      expect(sets.first['path'], '/data/rules/geosite-cn.srs');
+      expect(c.containsKey('http_clients'), isFalse);
+      expect((c['route'] as Map).containsKey('default_http_client'), isFalse);
+      // 规则集缺失/损坏：降级全局，不带 rule_set 引用照常启动
+      final d = generateSingBoxConfig(nodes, null, ProxyMode.rule,
+          options: const ConfigOptions(ruleSetsEnabled: false));
+      expect((d['route'] as Map).containsKey('rule_set'), isFalse);
+      expect((d['route'] as Map)['final'], 'proxy');
+      expect((d['dns'] as Map).containsKey('rules'), isFalse);
+    });
     test('default_domain_resolver 与 clash_api', () {
       final c = generateSingBoxConfig(const [], null, ProxyMode.direct);
       expect((c['route'] as Map)['default_domain_resolver'],
