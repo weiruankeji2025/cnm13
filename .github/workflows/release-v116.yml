@@ -15,15 +15,16 @@ jobs:
         run: |
           set -e
           mkdir -p dl out
-          for name in cnm13-android-arm64-v8a cnm13-android-armeabi-v7a cnm13-android-x86_64 cnm13-windows-x64; do
+          for name in cnm13-android-arm64-v8a cnm13-android-armeabi-v7a cnm13-android-x86_64 cnm13-windows-setup cnm13-windows-zip; do
             gh run download 53168637595 -R ${{ github.repository }} -n "$name" -D "dl/$name"
           done
           find dl -type f | sort
-          cp dl/cnm13-android-arm64-v8a/cnm13-v1.1.6-arm64-v8a.apk out/
-          cp dl/cnm13-android-armeabi-v7a/cnm13-v1.1.6-armeabi-v7a.apk out/
-          cp dl/cnm13-android-x86_64/cnm13-v1.1.6-x86_64.apk out/
-          cp dl/cnm13-windows-x64/* out/
-          cd out && sha256sum cnm13-* > SHA256SUMS.txt && ls -lh && cat SHA256SUMS.txt
+          cp "$(find dl/cnm13-android-arm64-v8a -name '*.apk' | head -1)" out/cnm13-android-arm64-v8a-v1.1.6.apk
+          cp "$(find dl/cnm13-android-armeabi-v7a -name '*.apk' | head -1)" out/cnm13-android-armeabi-v7a-v1.1.6.apk
+          cp "$(find dl/cnm13-android-x86_64 -name '*.apk' | head -1)" out/cnm13-android-x86_64-v1.1.6.apk
+          cp "$(find dl/cnm13-windows-setup -name '*.exe' | head -1)" out/cnm13-setup-v1.1.6.exe
+          cp "$(find dl/cnm13-windows-zip -name '*.zip' | head -1)" out/cnm13-windows-v1.1.6.zip
+          cd out && sha256sum cnm13-* > SHA256SUMS.txt && ls -lh && cat SHA256SUMS.txt && test "$(ls | wc -l)" = "6"
       - name: Create release v1.1.6
         env:
           GH_TOKEN: ${{ github.token }}
@@ -31,7 +32,7 @@ jobs:
           cat > notes.md <<'EOF'
           ## v1.1.6 - Align with official SFA/sing-box (guo fix, not yet verified on a real device)
 
-          > **Note: the guo fix in this release has not yet been verified on a real device.** CI run 53168637595 is fully green (Android arm64-v8a / armeabi-v7a / x86_64 and Windows x64), but real-device validation of the guo-related fix is still pending.
+          > **Note: the guo fix in this release has not yet been verified on a real device.** CI run 53168637595 is fully green (analyze-and-test / android / windows), but real-device validation of the guo-related fix is still pending.
 
           ### Changes
           - Removed `setUnderlyingNetworks` / default-interface preset / `getInterfaces` enumeration, aligning with official SFA/sing-box behavior (the guo fix; **not yet verified on a real device**).
@@ -41,11 +42,12 @@ jobs:
           - health check: QUIC rejected, and UDP-off still blocks.
           - Android version 1.1.6+116; Windows 1.1.6.
 
-          ### Downloads
-          - Android arm64-v8a (most phones): `cnm13-v1.1.6-arm64-v8a.apk`
-          - Android armeabi-v7a (older 32-bit devices): `cnm13-v1.1.6-armeabi-v7a.apk`
-          - Android x86_64 (emulators): `cnm13-v1.1.6-x86_64.apk`
-          - Windows x64: `cnm13-v1.1.6-windows-x64.zip` (portable) or `cnm13-v1.1.6-windows-x64-setup.exe` (installer)
+          ### Downloads (6 assets)
+          - Android arm64-v8a (most phones): `cnm13-android-arm64-v8a-v1.1.6.apk`
+          - Android armeabi-v7a (older 32-bit devices): `cnm13-android-armeabi-v7a-v1.1.6.apk`
+          - Android x86_64 (emulators): `cnm13-android-x86_64-v1.1.6.apk`
+          - Windows x64 installer: `cnm13-setup-v1.1.6.exe`
+          - Windows x64 portable: `cnm13-windows-v1.1.6.zip`
           - Verify downloads against `SHA256SUMS.txt`.
 
           iOS / HarmonyOS: unsigned source/build only, not included in this release.
