@@ -91,7 +91,7 @@ String buildProxyOverride(String? current) {
     '127.*',
     '127.0.0.1',
     '::1',
-    '`local`',
+    '<local>',
   ]) {
     add(local);
   }
