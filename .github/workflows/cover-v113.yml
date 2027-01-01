@@ -23,8 +23,8 @@ jobs:
               d.line([(x,0),(x,H)],fill=(int(10+30*t),int(16+40*t),int(38+90*t)))
           for i in range(14):
               x=760+i*34; d.ellipse([x,-120+i*8,x+260,140+i*8],outline=(90,170,255,45),width=2)
-          F='/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc'
-          Fr='/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc'
+          import glob; F=sorted(glob.glob('/usr/share/fonts/**/NotoSansCJK*',recursive=True))[0]
+          Fr=F
           def font(p,s): return ImageFont.truetype(p,s)
           d.rounded_rectangle([56,52,150,146],radius=22,fill=(37,99,235))
           d.text((103,99),'13',font=font(F,44),fill='white',anchor='mm')
