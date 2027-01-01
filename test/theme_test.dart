@@ -1,3 +1,4 @@
+// ignore_for_file: deprecated_member_use
 import 'package:cnm13/ui/theme.dart';
 import 'package:cnm13_core/cnm13_core.dart' as core;
 import 'package:flutter/material.dart';
