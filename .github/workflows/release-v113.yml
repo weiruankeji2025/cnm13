@@ -15,7 +15,12 @@ jobs:
           mkdir -p dl out
           gh run download 53153902131 --repo "$GITHUB_REPOSITORY" --dir dl
           find dl -type f | sort
-          find dl -type f \( -name 'cnm13-1.1.3-setup.exe' -o -name 'cnm13-1.1.3-setup.exe.sha256.txt' -o -name 'cnm13-1.1.3-windows.zip' -o -name 'cnm13-1.1.3-android-*.apk' \) -exec cp {} out/ \;
+          cp dl/cnm13-setup/cnm13-setup.exe out/cnm13-setup-v1.1.3.exe
+          cp dl/cnm13-windows/cnm13-windows-x64.zip out/cnm13-windows-x64.zip
+          cp dl/cnm13-android-arm64-v8a/cnm13-android-arm64-v8a.apk out/cnm13-android-arm64-v8a.apk
+          cp dl/cnm13-android-armeabi-v7a/cnm13-android-armeabi-v7a.apk out/cnm13-android-armeabi-v7a.apk
+          cp dl/cnm13-android-x86_64/cnm13-android-x86_64.apk out/cnm13-android-x86_64.apk
+          (cd out && sha256sum cnm13-setup-v1.1.3.exe > cnm13-setup-v1.1.3.exe.sha256.txt && cat cnm13-setup-v1.1.3.exe.sha256.txt)
           ls -lh out
           test "$(ls out | wc -l)" -eq 6
       - name: Publish release v1.1.3
@@ -23,14 +28,14 @@ jobs:
           cat > notes.md <<'EOF'
           ## cnm13 v1.1.3（2027-01-01）
 
-          本版针对 guo 反馈做全链路修复：私网/局域网地址在 QUIC 规则之前优先直连，空节点 fail-closed 不再误放行，订阅与节点解析、路由规则、核心启动与日志等链路一并审查修复（核心测试 190 项全过）。
+          本版针对 guo 反馈做全链路审查修复：安卓 protect(fd) 失败不再穿透 dial 致 RST、断开重连竞态 stopSelf 带 startId 防误停新连接致 Cannot bind，状态机/配置协议/Dart 生命周期等 27 项（guo 补丁）；私网/局域网地址在 QUIC 规则之前优先直连、空节点 fail-closed（核心测试 190 项全过，CI run 53153902131 三 job 全绿）。
 
           > ⚠️ 本版未经真机验证，等待 guo 复测确认后再视为稳定版；如遇问题请保留日志反馈。
 
           ### 下载
 
-          - **Windows**：`cnm13-1.1.3-setup.exe`（安装版，推荐）；`cnm13-1.1.3-windows.zip`（绿色免安装版）；校验文件 `cnm13-1.1.3-setup.exe.sha256.txt`
-          - **Android**：`cnm13-1.1.3-android-arm64-v8a.apk`（绝大多数手机选这个）；`armeabi-v7a`（老 32 位机）；`x86_64`（模拟器）
+          - **Windows**：`cnm13-setup-v1.1.3.exe`（安装版，推荐）；`cnm13-windows-x64.zip`（绿色免安装版）；校验文件 `cnm13-setup-v1.1.3.exe.sha256.txt`
+          - **Android**：`cnm13-android-arm64-v8a.apk`（绝大多数手机选这个）；`cnm13-android-armeabi-v7a.apk`（老 32 位机）；`cnm13-android-x86_64.apk`（模拟器）
           - **iOS / 鸿蒙**：源码在仓库 `ios/`、`harmony/` 目录，自行编译。
 
           ### 说明
