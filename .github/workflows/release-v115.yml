@@ -1,99 +1,51 @@
-name: Release v1.1.5
-
-on:
-  push:
-    paths:
-      - '.github/workflows/release-v115.yml'
-  workflow_dispatch:
-
+name: release-v115
+on: workflow_dispatch
 permissions:
   contents: write
-
+  actions: read
 jobs:
-  android:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - run: flutter pub get
-      - run: flutter build apk --release --split-per-abi
-      - name: Rename APKs
-        run: |
-          mkdir -p out
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk out/cnm13-android-arm64-v8a.apk
-          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk out/cnm13-android-armeabi-v7a.apk
-          cp build/app/outputs/flutter-apk/app-x86_64-release.apk out/cnm13-android-x86_64.apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: android
-          path: out/
-
-  windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-      - run: flutter pub get
-      - run: flutter build windows --release
-      - name: Bundle cores and zip
-        shell: pwsh
-        run: |
-          $rel = "build/windows/x64/runner/Release"
-          Copy-Item dist/windows/* $rel -Recurse -Force
-          New-Item -ItemType Directory -Force out | Out-Null
-          Compress-Archive -Path "$rel/*" -DestinationPath out/cnm13-windows-x64.zip
-      - name: Build installer (Inno Setup)
-        shell: pwsh
-        run: |
-          choco install innosetup -y --no-progress
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" windows\installer\cnm13.iss
-          Copy-Item windows\installer\Output\cnm13-setup-v1.1.5.exe out\
-          (Get-FileHash out\cnm13-setup-v1.1.5.exe -Algorithm SHA256).Hash.ToLower() + "  cnm13-setup-v1.1.5.exe" | Out-File -Encoding ascii out\cnm13-setup-v1.1.5.exe.sha256
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows
-          path: out/
-
   release:
-    needs: [android, windows]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-      - name: Publish release v1.1.5
+      - uses: actions/checkout@v4
+      - name: download artifacts from CI run 53162831056
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 53162831056 --dir artifacts
+      - name: flatten artifacts
+        run: |
+          mkdir -p dist-assets
+          find artifacts -type f -exec cp {} dist-assets/ \;
+          ls -la dist-assets
+          test "$(ls dist-assets | wc -l)" -eq 6
+      - name: write notes
+        run: |
+          cat > notes.md <<'EOF'
+          cnm13 多核心代理客户端 v1.1.5。Windows / Android 双端可下载，iOS / 鸿蒙为源码工程（未签名 IPA / HAP 不在此提供）。威软科技制作。
+
+          ## 本版修复（guo 补丁）：连上后很快断增量修复
+          - guo 真机测 v1.1.4：绕过大陆真连通探活 187ms，刚能打开 github 后一秒 Chrome ERR_CONNECTION_ABORTED、流量 0
+          - 头号根因：默认接口通知风暴去重（onCapabilitiesChanged 极频繁触发且每次无去重上报 updateDefaultInterface + setUnderlyingNetworks，核心当接口变化重置出站、存量连接被 abort）；删重复初始报告、onLost 先找替补物理网络、getInterfaces 去 INTERNET 白名单过滤对齐 SFA
+          - 安卓探活失败只提示、绝不自动拆 VPN；自动重连计数不因自检通过清零
+          - selector 先回读一致不 PUT 并轮询 API 就绪；安卓 DNS ipv4_only
+          - selector/urltest 钉死不打断存量连接、urltest 间隔下限 60s；新增 v115 单测
+
+          > ⚠️ 重要说明：guo 修复尚未真机验证，未做 Android / Windows 真机复测；请等待复测结果后再确认修复效果，遇到问题请反馈日志。
+
+          ## 下载
+          - Windows 安装版：`cnm13-setup-v1.1.5.exe`（+ `.sha256` 校验）
+          - Windows 便携版：`cnm13-windows-v1.1.5.zip`
+          - Android arm64（绝大多数手机）：`app-arm64-v8a-release.apk`
+          - Android 32 位：`app-armeabi-v7a-release.apk`
+          - Android x86_64（模拟器）：`app-x86_64-release.apk`
+
+          ## 验证
+          CI run 53162831056 三 job 全绿（analyze-and-test / android / windows）：https://github.com/weiruankeji2025/cnm13/actions/runs/53162831056
+
+          文章：https://weiruan.org/?p=992
+          EOF
+      - name: create release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cat > notes.md <<'EOF'
-          cnm13 v1.1.5（2027-01-01）安卓连上后很快断增量修复（guo 补丁）
-
-          guo 真机测 v1.1.4：绕过大陆真连通探活 187ms，刚能打开 github 后一秒 Chrome ERR_CONNECTION_ABORTED、流量 0。本版头号根因修复：默认接口通知风暴去重（onCapabilitiesChanged 极频繁触发且每次无去重上报 updateDefaultInterface + setUnderlyingNetworks，核心当接口变化重置出站、存量连接被 abort）；删重复初始报告、onLost 先找替补物理网络、getInterfaces 去 INTERNET 白名单过滤对齐 SFA。安卓探活失败只提示、绝不自动拆 VPN，自动重连计数不因自检通过清零；selector 先回读一致不 PUT 并轮询 API 就绪；安卓 DNS ipv4_only；selector/urltest 钉死不打断存量连接、urltest 间隔下限 60s。新增 v115 单测。
-
-          如实说明：guo 修复尚未真机验证，未做 Android / Windows 真机复测，等待 guo 复测确认后再视为稳定版。CI 编译/单测为第一道验证：CI run 53162831056 三 job 全绿（analyze-and-test / android / windows）。欢迎下载帮测，遇问题请保留日志提 Issue。
-
-          下载：
-          - Windows 安装包（推荐）：cnm13-setup-v1.1.5.exe（附 .sha256 校验）
-          - Windows x64 免安装 zip（含 sing-box + Xray 双核心）：cnm13-windows-x64.zip
-          - Android arm64-v8a（绝大多数手机）：cnm13-android-arm64-v8a.apk
-          - Android armeabi-v7a（老 32 位机）：cnm13-android-armeabi-v7a.apk
-          - Android x86_64（模拟器/部分平板）：cnm13-android-x86_64.apk
-
-          iOS / 鸿蒙原生版仍在推进，尚未发布。鸿蒙可尝试用「卓易通」装安卓 arm64 包。
-
-          验证记录：https://github.com/weiruankeji2025/cnm13/actions/runs/53162831056
-          EOF
-          gh release create v1.1.5 \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "cnm13 v1.1.5 — 安卓连上后很快断增量修复（guo 补丁，未真机验证等复测）" \
-            --notes-file notes.md \
-            --latest \
-            artifacts/android/* artifacts/windows/*
+          gh release create v1.1.5 dist-assets/* --title "cnm13 v1.1.5" --notes-file notes.md --latest
