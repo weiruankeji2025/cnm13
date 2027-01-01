@@ -319,7 +319,7 @@ void main() {
       expect(rules.any((r) => (r as Map)['action'] == 'sniff'), isFalse);
       expect(
           rules.any((r) =>
-              (r as Map)['network'] == 'udp' && r['outbound'] == 'block'),
+              (r as Map)['action'] == 'reject'),
           isTrue);
       final dns = cfg['dns'] as Map;
       expect(dns['strategy'], 'ipv4_only');

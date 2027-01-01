@@ -81,7 +81,7 @@ void main() {
           options: const ConfigOptions(tun: true));
       final rules = ((c['route'] as Map)['rules'] as List).cast<Map>();
       expect(rules.first['action'], 'sniff');
-      expect(rules.first['sniffer'], ['tls', 'http', 'quic']);
+      expect(rules.first.containsKey('sniffer'), isFalse);
       for (final inbound in (c['inbounds'] as List).cast<Map>()) {
         expect(inbound.containsKey('sniff'), isFalse);
         expect(inbound.containsKey('sniff_override_destination'), isFalse);

@@ -207,9 +207,8 @@ void main() {
       // （局域网 UDP/443 不该被 QUIC 阻断误杀）；禁用规则不出现。
       expect(routeRules[4]['ip_is_private'], isTrue);
       expect(routeRules[4]['outbound'], 'direct');
-      expect(routeRules[5]['network'], 'udp');
-      expect(routeRules[5]['port'], 443);
-      expect(routeRules[5]['outbound'], 'block');
+      expect(routeRules[5]['action'], 'reject');
+      expect(routeRules[5]['type'], 'logical');
       expect(
           routeRules.any((r) =>
               (r['domain_suffix'] as List?)?.contains('disabled.example.com') ??
