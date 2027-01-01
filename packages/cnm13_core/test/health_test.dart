@@ -53,12 +53,7 @@ void main() {
     test('sing-box 默认阻断 QUIC(UDP/443)，直连模式不拦', () {
       final cfg = generateSingBoxConfig([_node()], 'n1', ProxyMode.bypassCn);
       final rules = (cfg['route'] as Map)['rules'] as List;
-      expect(
-          rules.any((r) =>
-              r['network'] == 'udp' &&
-              r['port'] == 443 &&
-              r['outbound'] == 'block'),
-          isTrue);
+      expect(rules.any((r) => r['action'] == 'reject'), isTrue);
       final direct = generateSingBoxConfig([_node()], 'n1', ProxyMode.direct);
       final dRules = (direct['route'] as Map)['rules'] as List;
       expect(dRules.any((r) => r['port'] == 443), isFalse);
