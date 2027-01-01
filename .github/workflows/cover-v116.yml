@@ -1,0 +1,53 @@
+name: cover-v116
+on:
+  push:
+    paths: ['.github/workflows/cover-v116.yml']
+permissions:
+  contents: write
+jobs:
+  cover:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate banner and hero v1.1.6
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq librsvg2-bin fonts-noto-cjk >/dev/null
+          mkdir -p docs/assets
+          cat > /tmp/banner.svg <<'SVG'
+          <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300">
+          <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0b1026"/><stop offset="1" stop-color="#1e3a8a"/></linearGradient></defs>
+          <rect width="1200" height="300" fill="url(#g)"/>
+          <g fill="none" stroke="#60a5fa" stroke-opacity="0.35"><circle cx="1050" cy="-40" r="180"/><circle cx="1050" cy="-40" r="240"/><circle cx="1050" cy="-40" r="300"/></g>
+          <rect x="56" y="82" width="136" height="136" rx="28" fill="#2563eb"/>
+          <text x="124" y="172" font-size="72" font-weight="700" fill="#fff" text-anchor="middle" font-family="Noto Sans CJK SC,sans-serif">13</text>
+          <text x="232" y="118" font-size="58" font-weight="700" fill="#fff" font-family="Noto Sans CJK SC,sans-serif">cnm13 多核心代理客户端</text>
+          <text x="234" y="172" font-size="34" fill="#93c5fd" font-family="Noto Sans CJK SC,sans-serif">v1.1.6 guo 修复 · 未真机验证</text>
+          <text x="234" y="226" font-size="30" fill="#e5e7eb" font-family="Noto Sans CJK SC,sans-serif">Windows / Android / iOS / 鸿蒙四端 · 威软科技制作</text>
+          <rect x="930" y="104" width="212" height="92" rx="46" fill="#f59e0b"/>
+          <text x="1036" y="168" font-size="52" font-weight="700" fill="#111827" text-anchor="middle" font-family="Noto Sans CJK SC,sans-serif">v1.1.6</text>
+          </svg>
+          SVG
+          cat > /tmp/hero.svg <<'SVG'
+          <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675">
+          <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0b1026"/><stop offset="1" stop-color="#1e3a8a"/></linearGradient></defs>
+          <rect width="1200" height="675" fill="url(#g)"/>
+          <g fill="none" stroke="#60a5fa" stroke-opacity="0.35"><circle cx="1080" cy="40" r="220"/><circle cx="1080" cy="40" r="300"/><circle cx="1080" cy="40" r="380"/></g>
+          <rect x="90" y="110" width="170" height="170" rx="36" fill="#2563eb"/>
+          <text x="175" y="228" font-size="92" font-weight="700" fill="#fff" text-anchor="middle" font-family="Noto Sans CJK SC,sans-serif">13</text>
+          <text x="90" y="390" font-size="76" font-weight="700" fill="#fff" font-family="Noto Sans CJK SC,sans-serif">cnm13 多核心代理客户端</text>
+          <text x="92" y="462" font-size="42" fill="#93c5fd" font-family="Noto Sans CJK SC,sans-serif">v1.1.6 · guo 修复，未真机验证等复测</text>
+          <text x="92" y="532" font-size="36" fill="#e5e7eb" font-family="Noto Sans CJK SC,sans-serif">Windows / Android / iOS / 鸿蒙四端 · 威软科技制作</text>
+          <rect x="880" y="500" width="230" height="100" rx="50" fill="#f59e0b"/>
+          <text x="995" y="570" font-size="56" font-weight="700" fill="#111827" text-anchor="middle" font-family="Noto Sans CJK SC,sans-serif">v1.1.6</text>
+          </svg>
+          SVG
+          rsvg-convert -w 1200 -h 300 /tmp/banner.svg -o docs/assets/cnm13-banner-v116.png
+          rsvg-convert -w 1200 -h 675 /tmp/hero.svg -o docs/assets/cnm13-hero-v116.png
+          ls -lh docs/assets/cnm13-banner-v116.png docs/assets/cnm13-hero-v116.png
+      - name: Commit covers
+        run: |
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add docs/assets/cnm13-banner-v116.png docs/assets/cnm13-hero-v116.png
+          git commit -m "docs: cnm13 v1.1.6 banner and hero" || echo no-changes
+          git push
