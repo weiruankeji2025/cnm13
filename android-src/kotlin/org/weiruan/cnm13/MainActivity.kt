@@ -68,6 +68,7 @@ class MainActivity : FlutterActivity() {
                             }
                         }
                         "filesDir" -> result.success(filesDir.absolutePath)
+                        "coreLogs" -> result.success(Cnm13VpnService.coreLogs())
                         "stop" -> {
                             // 未运行时不凭空创建服务；启动失败必须回
                             // error，不再吞掉假装已断开（后台限制）。
@@ -90,7 +91,10 @@ class MainActivity : FlutterActivity() {
                                 "running" to Cnm13VpnService.running,
                                 "error" to Cnm13VpnService.lastError,
                                 "state" to Cnm13VpnService.state,
-                                "generation" to Cnm13VpnService.generation
+                                "generation" to Cnm13VpnService.generation,
+                                "defaultInterface" to Cnm13VpnService.defaultInterfaceName,
+                                "defaultInterfaceIndex" to Cnm13VpnService.defaultInterfaceIndex,
+                                "protectFailures" to Cnm13VpnService.protectFailures
                             )
                         )
                         else -> result.notImplemented()

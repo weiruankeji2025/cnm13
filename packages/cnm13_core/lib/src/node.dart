@@ -58,6 +58,8 @@ class ProxyNode {
   String? extra; // xhttp extra（原始 JSON 文本，Xray 核心用）
   String? transportMode; // xhttp mode: auto/stream-one/stream-up/packet-up
   String? seed; // mKCP seed（Xray 核心用）
+  String? plugin; // ss plugin: obfs-local/v2ray-plugin（v1.1.4）
+  String? pluginOpts; // ss plugin_opts 原始字符串
   String? group;
   int? latencyMs;
   /// 真延迟（经节点代理请求 generate_204 计时，v1.0.0）；
@@ -97,6 +99,8 @@ class ProxyNode {
     this.extra,
     this.transportMode,
     this.seed,
+    this.plugin,
+    this.pluginOpts,
     this.group,
     this.latencyMs,
     this.realLatencyMs,
@@ -140,6 +144,8 @@ class ProxyNode {
         'extra': extra,
         'transportMode': transportMode,
         'seed': seed,
+        'plugin': plugin,
+        'pluginOpts': pluginOpts,
         'group': group,
         'latencyMs': latencyMs,
         'realLatencyMs': realLatencyMs,
@@ -226,6 +232,8 @@ class ProxyNode {
       extra ?? '',
       transportMode ?? '',
       seed ?? '',
+      plugin ?? '',
+      pluginOpts ?? '',
       group ?? '',
     ];
     // FNV-1a 32 位双路（不同初值），拼成 16 位 hex，避免引入 crypto 依赖。

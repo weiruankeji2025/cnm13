@@ -494,7 +494,11 @@ class RealCoreBridge implements CoreBridge {
           multiplex: _settings.multiplex,
           tcpFastOpen: _settings.tcpFastOpen,
           tlsFragment: _settings.tlsFragment,
-          logLevel: _settings.logLevel,
+          // 安卓至少 info：warn 级别看不到 outbound 选择/拨号失败
+          // 原因，v1.1.1-v1.1.3 三轮假连接都因无日志盲修。
+          logLevel: Platform.isAndroid && _settings.logLevel == 'warn'
+              ? 'info'
+              : _settings.logLevel,
           // cache.db 放可写配置目录：装 Program Files 时工作目录
           // 可能不可写，DNS/规则集缓存落不了盘会每次重下重解析。
           // 安卓 cache.db 必须落在应用 filesDir（HOME/临时目录在安卓
@@ -623,6 +627,7 @@ class RealCoreBridge implements CoreBridge {
       // 安卓连接后立即经本地代理自检（桌面走 _afterConnected，
       // 安卓此前没自检、假连接要等 20 秒探活才暴露 v1.1.1）。
       await Future<void>.delayed(const Duration(milliseconds: 800));
+      final selectorNote = await _enforceSelector(node, request);
       final (ok, detail) = await _selfTest();
       _selfTestOk = ok;
       final degradeNote = (!rulesOk &&
@@ -632,6 +637,7 @@ class RealCoreBridge implements CoreBridge {
       _connectionStatus = ok
           ? '${degradeNote}自检通过：经代理访问外网正常（$detail）'
           : '$degradeNote⚠ 自检未通过（$detail）：已连接但转发可能不通，换个节点或检查节点信息';
+      if (selectorNote != null) _connectionStatus = '$_connectionStatus；$selectorNote';
       return;
     }
     if (!_isDesktop) {
@@ -809,6 +815,71 @@ class RealCoreBridge implements CoreBridge {
     }
     _connectionStatus = parts.join('；');
   }
+
+
+  /// 强制 selector 指向用户当前选择并回读校验（v1.1.4）。
+  /// cache_file 会持久化 selector 选择（Clash API 写过才存），
+  /// 配置 default 可能被旧缓存覆盖，UI 显示已切节点、实际出口
+  /// 仍是旧节点，表现为切哪个节点都不通。连接后经 Clash API
+  /// 显式 PUT 并 GET 回读 now，不一致时在状态里明示。
+  Future<String?> _enforceSelector(NodeItem node, ConnectRequest? request) async {
+    if (_settings.coreKind == core.CoreKind.xray) return null;
+    final chainOn = request?.chain?.enabled ?? false;
+    final groups = request?.groups ?? const <core.StrategyGroup>[];
+    String expected;
+    String? manualGroupTag;
+    if (chainOn) {
+      expected = 'chain';
+    } else if (groups.isNotEmpty) {
+      final active = groups.where((g) => g.id == request?.activeGroupId).firstOrNull ??
+          groups.where((g) => g.kind == core.StrategyKind.manual).firstOrNull ??
+          groups.first;
+      expected = active.tag;
+      if (active.kind == core.StrategyKind.manual) manualGroupTag = active.tag;
+    } else {
+      expected = node.coreNode?.tag ?? '';
+    }
+    if (expected.isEmpty) return null;
+    Future<bool> put(String selector, String name) async {
+      try {
+        final req = await _clashClient.putUrl(Uri.parse(
+            'http://127.0.0.1:$_clashPort/proxies/${Uri.encodeComponent(selector)}'));
+        req.headers.contentType = ContentType.json;
+        req.write(jsonEncode({'name': name}));
+        final resp = await req.close().timeout(const Duration(seconds: 3));
+        await resp.drain<void>();
+        return resp.statusCode >= 200 && resp.statusCode < 300;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    await put('proxy', expected);
+    final nodeTag = node.coreNode?.tag;
+    if (manualGroupTag != null && nodeTag != null) {
+      await put(manualGroupTag, nodeTag);
+    }
+    try {
+      final req = await _clashClient.getUrl(
+          Uri.parse('http://127.0.0.1:$_clashPort/proxies/proxy'));
+      final resp = await req.close().timeout(const Duration(seconds: 3));
+      final body = await resp.transform(utf8.decoder).join();
+      if (resp.statusCode == 200) {
+        final now = (jsonDecode(body) as Map)['now'] as String?;
+        if (now != null && now != expected) {
+          return '⚠ selector 实际出口 $now 与所选 $expected 不一致';
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  static String sanitizeLogLine(String line) => line
+      .replaceAll(RegExp(r'\b\d{1,3}(\.\d{1,3}){3}\b'), 'x.x.x.x')
+      .replaceAll(
+          RegExp(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'),
+          '<uuid>')
+      .replaceAll(RegExp(r'\b[0-9a-fA-F]{32,}\b'), '<hex>');
 
   /// 经本地 mixed 代理真请求外网（generate_204），不经代理的
   /// 直连结果不算数。两个目标任一通即通过。
@@ -1422,6 +1493,28 @@ class RealCoreBridge implements CoreBridge {
     }
     lines.add('• DNS：远程 ${_settings.remoteDnsServer}（经代理）/ '
         '本地 ${_settings.localDnsServer}（国内域名），策略 ${_settings.dnsStrategy}');
+    if (Platform.isAndroid) {
+      try {
+        final status =
+            await _channel.invokeMapMethod<dynamic, dynamic>('status');
+        if (status != null) {
+          lines.add('• 默认接口：${status['defaultInterface']} '
+              '(index ${status['defaultInterfaceIndex']})，'
+              'protect 失败 ${status['protectFailures']} 次');
+        }
+        final logs = await _channel.invokeListMethod<dynamic>('coreLogs');
+        if (logs != null && logs.isNotEmpty) {
+          lines.add('— 核心日志（最近 30 行，已脱敏 IP/UUID）—');
+          lines.addAll(logs
+              .skip(logs.length > 30 ? logs.length - 30 : 0)
+              .map((e) => sanitizeLogLine('$e')));
+        } else {
+          lines.add('⚠ 核心日志为空（核心未回传日志）');
+        }
+      } catch (e) {
+        lines.add('⚠ 读取核心日志失败：$e');
+      }
+    }
     return lines;
   }
 

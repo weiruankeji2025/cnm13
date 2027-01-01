@@ -130,7 +130,8 @@ ProxyNode _vmessJson(Map<String, dynamic> j, String? group) {
     network: net,
     path: _nonEmpty(j['path']),
     host: _nonEmpty(j['host']),
-    tls: (j['tls'] as String?) == 'tls',
+    tls: j['tls'] == true || '${j['tls'] ?? ''}'.toLowerCase() == 'tls',
+    insecure: j['allowInsecure'] == true || j['insecure'] == true || '${j['allowInsecure'] ?? j['insecure'] ?? ''}' == '1' || '${j['allowInsecure'] ?? j['insecure'] ?? ''}'.toLowerCase() == 'true',
     sni: _nonEmpty(j['sni']) ?? _nonEmpty(j['host']),
     alpn: _nonEmpty(j['alpn']),
     fingerprint: _nonEmpty(j['fp']),
@@ -149,13 +150,14 @@ ProxyNode _uriNode(String s, Protocol proto, String? group) {
       : '${u.host}:${u.port}';
   final user = Uri.decodeComponent(u.userInfo);
   final parts = user.split(':');
-  final security = q['security'] ?? '';
+  final security = (q['security'] ?? '').toLowerCase();
   final isTls = security == 'tls' ||
       security == 'reality' ||
       proto == Protocol.trojan ||
       proto == Protocol.hysteria2 ||
       proto == Protocol.tuic ||
       proto == Protocol.anytls ||
+      (q['pbk']?.isNotEmpty ?? false) ||
       s.startsWith('https://');
   return ProxyNode(
     id: _newId(),
@@ -185,7 +187,9 @@ ProxyNode _uriNode(String s, Protocol proto, String? group) {
     sni: q['sni'] ?? q['peer'] ?? q['host'],
     insecure: const {'1', 'true'}.contains(q['allowInsecure']) ||
         const {'1', 'true'}.contains(q['insecure']) ||
-        const {'1', 'true'}.contains(q['allow_insecure']),
+        const {'1', 'true'}.contains(q['allow_insecure']) ||
+        const {'1', 'true'}.contains(q['skip-cert-verify']) ||
+        const {'1', 'true'}.contains(q['skip_cert_verify']),
     alpn: q['alpn'],
     fingerprint: q['fp'],
     publicKey: q['pbk'],
@@ -211,6 +215,17 @@ ProxyNode _ss(String s, String? group) {
   }
   String method, password, host;
   int port;
+  String? plugin, pluginOpts;
+  final qIndex = body.indexOf('?');
+  if (qIndex >= 0) {
+    final query = Uri.splitQueryString(body.substring(qIndex + 1));
+    final rawPlugin = query['plugin'];
+    if (rawPlugin != null && rawPlugin.isNotEmpty) {
+      final semi = rawPlugin.indexOf(';');
+      plugin = semi >= 0 ? rawPlugin.substring(0, semi) : rawPlugin;
+      pluginOpts = semi >= 0 ? rawPlugin.substring(semi + 1) : null;
+    }
+  }
   if (body.contains('@')) {
     final at = body.lastIndexOf('@');
     var userinfo = body.substring(0, at);
@@ -242,6 +257,8 @@ ProxyNode _ss(String s, String? group) {
       port: port,
       method: method,
       password: password,
+      plugin: plugin,
+      pluginOpts: pluginOpts,
       group: group);
 }
 
@@ -278,6 +295,8 @@ List<ProxyNode> _parseSubscription(String content,
                 port: int.parse('${e['server_port']}'),
                 method: e['method'] as String?,
                 password: e['password'] as String?,
+                plugin: e['plugin'] as String?,
+                pluginOpts: e['plugin_opts'] as String?,
                 group: group,
               ),
         ];
@@ -356,9 +375,9 @@ List<ProxyNode> parseSingBoxOutbounds(List outbounds, {String? group}) {
       flow: m['flow'] as String?,
       network: transport?['type'] as String?,
       path: (transport?['path'] ?? transport?['service_name']) as String?,
-      host: (headers?['Host'] ?? transport?['host'])?.toString(),
-      tls: tls?['enabled'] == true,
-      sni: tls?['server_name'] as String?,
+      host: (headers?['Host'] ?? headers?['host'] ?? (transport?['host'] is List ? (transport!['host'] as List).firstOrNull : transport?['host']))?.toString(),
+      tls: tls != null && tls['enabled'] != false || proto == Protocol.trojan || reality != null,
+      sni: (tls?['server_name'] as String?) ?? (headers?['Host'] ?? headers?['host'])?.toString(),
       insecure: tls?['insecure'] == true,
       alpn: tls?['alpn'] is List ? (tls!['alpn'] as List).join(',') : null,
       fingerprint: utls?['fingerprint'] as String?,
@@ -367,6 +386,8 @@ List<ProxyNode> parseSingBoxOutbounds(List outbounds, {String? group}) {
       obfs: (m['obfs'] as Map?)?['type'] as String?,
       obfsPassword: (m['obfs'] as Map?)?['password'] as String?,
       congestion: m['congestion_control'] as String?,
+      plugin: m['plugin'] as String?,
+      pluginOpts: m['plugin_opts'] as String?,
       alterId: (m['alter_id'] as num?)?.toInt(),
       security: m['security'] as String?,
       privateKey: m['private_key'] as String?,
@@ -410,19 +431,20 @@ List<ProxyNode> parseClashYaml(String text, {String? group}) {
       port: int.parse('${p['port']}'),
       uuid: p['uuid']?.toString() ?? p['username']?.toString(),
       password: p['password']?.toString(),
-      method: p['cipher']?.toString(),
+      method: proto == Protocol.shadowsocks ? p['cipher']?.toString() : null,
+      security: proto == Protocol.vmess ? p['cipher']?.toString() : null,
       flow: p['flow']?.toString(),
       network: p['network']?.toString() ?? 'tcp',
       path: wsOpts?['path']?.toString() ??
           grpcOpts?['grpc-service-name']?.toString(),
       host: (wsOpts?['headers'] as YamlMap?)?['Host']?.toString(),
-      tls: p['tls'] == true ||
+      tls: p['tls'] == true || '${p['tls']}'.toLowerCase() == 'true' || reality != null ||
           proto == Protocol.trojan ||
           proto == Protocol.hysteria2 ||
           proto == Protocol.tuic ||
           proto == Protocol.anytls,
-      sni: (p['sni'] ?? p['servername'])?.toString(),
-      insecure: p['skip-cert-verify'] == true,
+      sni: (p['sni'] ?? p['servername'] ?? (wsOpts?['headers'] as YamlMap?)?['Host'])?.toString(),
+      insecure: p['skip-cert-verify'] == true || '${p['skip-cert-verify']}'.toLowerCase() == 'true',
       fingerprint: p['client-fingerprint']?.toString(),
       publicKey: reality?['public-key']?.toString(),
       shortId: reality?['short-id']?.toString(),
@@ -435,6 +457,10 @@ List<ProxyNode> parseClashYaml(String text, {String? group}) {
       privateKey: p['private-key']?.toString(),
       peerPublicKey: p['public-key']?.toString(),
       localAddress: p['ip']?.toString(),
+      plugin: p['plugin']?.toString(),
+      pluginOpts: p['plugin-opts'] is YamlMap
+          ? (p['plugin-opts'] as YamlMap).entries.map((e) => e.value == true ? '${e.key}' : '${e.key}=${e.value}').join(';')
+          : p['plugin-opts']?.toString(),
       alterId: int.tryParse('${p['alterId'] ?? 0}') ?? 0,
       group: group,
     ));

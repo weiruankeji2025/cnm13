@@ -1,5 +1,28 @@
 # 更新日志
 
+## v1.1.4（2027-01-01）安卓两节点不通增量修复（guo 补丁）
+
+- guo 真机测 v1.1.3 两节点都不通。头号根因：
+  getInterfaces 只填 name/index/mtu/addresses、flags 恒 0，
+  核心 route.NetworkManager 只保留 FlagUp 接口，可用接口
+  列表恒为空，auto_detect_interface 出站绑定找不到接口，
+  已连接但所有节点转发 RST、流量 0。现填
+  IFF_UP|IFF_RUNNING，且只暴露 ConnectivityManager 认定
+  有 INTERNET 的物理网络接口。
+- 诊断：核心日志环形缓冲回传诊断页（最近 30 行、脱敏
+  IP/UUID）、默认接口/protect 失败计数入 status、安卓
+  日志级别至少 info。
+- 连接后 selector 强制指向所选节点（proxy + 手动组）并
+  经 Clash API 回读校验，防 cache_file 旧选择覆盖。
+- 配置/解析：DoH IP 直连显式 SNI/Host 与 /dns-query 路径、
+  裸 TCP 剥离 ALPN h2、trojan/Reality 强制 TLS、flow/
+  fingerprint 空值与 none 规范化、SS plugin/plugin_opts
+  解析（分享链接/订阅/Clash/sing-box）并生成 outbound、
+  Clash VMess cipher 进 security、reality-opts 无 tls 也
+  生成 TLS、VMess tls/insecure 宽容解析、skip-cert-verify
+  别名、策略组选中 id 失效回退全局选中。新增 v114 单测。
+- 未真机验证，CI 编译/单测为第一道验证，待 guo 复测。
+
 ## v1.1.3（2027-01-01）安卓全链路审查修复（guo 补丁）
 
 - guo 真机复测 v1.1.2 仍假连接（自检 reset）+ 第二次连接

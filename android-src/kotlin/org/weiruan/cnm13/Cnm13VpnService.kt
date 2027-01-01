@@ -85,6 +85,22 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
             private set
 
         @Volatile private var setupDone = false
+        // 核心日志环形缓冲（v1.1.4）：writeDebugMessage 此前只打
+        // Logcat，Dart 诊断页拿不到，出站失败原因无从定位。
+        private val coreLogBuffer = ArrayDeque<String>()
+        @Volatile var defaultInterfaceName: String = ""
+            private set
+        @Volatile var defaultInterfaceIndex: Int = -1
+            private set
+        @Volatile var protectFailures: Int = 0
+            private set
+        fun coreLogs(): List<String> = synchronized(coreLogBuffer) { coreLogBuffer.toList() }
+        fun appendCoreLog(message: String) {
+            synchronized(coreLogBuffer) {
+                coreLogBuffer.addLast(message)
+                while (coreLogBuffer.size > 300) coreLogBuffer.removeFirst()
+            }
+        }
 
         fun ensureSetup(context: Context) {
             if (setupDone) return
@@ -98,7 +114,7 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
                     tempPath = context.cacheDir.absolutePath
                     fixAndroidStack = true
                     logMaxLines = 300L
-                    appVersion = "1.1.3"
+                    appVersion = "1.1.4"
                 })
                 setupDone = true
             }
@@ -340,6 +356,7 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
     }
 
     override fun writeDebugMessage(message: String) {
+        appendCoreLog(message)
         Log.d("cnm13-core", message)
     }
 
@@ -360,6 +377,7 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
         // 本应用已在 openTun 里 addDisallowedApplication(自身)，
         // 出站流量本就不进 TUN，protect 失败也不回环。
         if (!protect(fd)) {
+            protectFailures++
             Log.w("cnm13", "protect(fd) returned false, ignored")
         }
     }
@@ -528,6 +546,8 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
             override fun onLost(network: Network) {
                 if (network != defaultNetwork) return
                 defaultNetwork = null
+                defaultInterfaceName = ""
+                defaultInterfaceIndex = -1
                 runCatching { setUnderlyingNetworks(null) }
                 listener.updateDefaultInterface("", -1, false, false)
             }
@@ -554,6 +574,8 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
                     } ?: -1
                     if (name != null && index >= 0) {
                         defaultNetwork = network
+                        defaultInterfaceName = name
+                        defaultInterfaceIndex = index
                         runCatching { setUnderlyingNetworks(arrayOf(network)) }
                         val metered = caps?.hasCapability(
                             NetworkCapabilities.NET_CAPABILITY_NOT_METERED
@@ -601,26 +623,40 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
     }
 
     override fun getInterfaces(): NetworkInterfaceIterator {
-        // 对照 SFA PlatformInterfaceWrapper.getInterfaces：直接枚举
-        // java.net.NetworkInterface，只填 name/index/mtu/addresses。
-        // 旧版自造 gateway/dns/type/metered：routes 里的本地网段
-        // 网关是 0.0.0.0、默认路由网关与本地网关混在一起，核心
-        // 按网关选出站接口时可能选错/判接口不可用，出站被 reset。
-        // 官方不填的字段一律不填（默认值），不给核心喂假数据。
+        // 对照 SFA：核心 route.NetworkManager.UpdateInterfaces 只保留
+        // Flags & FlagUp != 0 的接口。旧版只填 name/index/mtu/addresses、
+        // flags 恒 0，核心可用接口列表恒为空，auto_detect_interface
+        // 出站绑定找不到接口（v1.1.0 规则集下载已报过
+        // "no available network interface"，v1.1.3 表现为已连接但
+        // 所有节点转发 RST、流量 0，换节点一样）。必须填 flags，
+        // 且只暴露 ConnectivityManager 认定有 INTERNET 的物理网络
+        // 接口，避免把 dummy/P2P/不活跃蜂窝喂给核心当出站候选。
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val internetNames = mutableSetOf<String>()
+        runCatching {
+            for (network in cm.allNetworks) {
+                val caps = cm.getNetworkCapabilities(network) ?: continue
+                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+                cm.getLinkProperties(network)?.interfaceName?.let { internetNames.add(it) }
+            }
+        }
         val items = mutableListOf<NetworkInterface>()
         val enumeration = runCatching {
             java.net.NetworkInterface.getNetworkInterfaces()
         }.getOrNull()
         while (enumeration?.hasMoreElements() == true) {
             val element = enumeration.nextElement()
-            // 跳过 lo/down/TUN 本身，防核心把它们当可用出站接口。
             if (element.isLoopback) continue
             if (!runCatching { element.isUp }.getOrDefault(false)) continue
             if (element.name.startsWith("tun")) continue
             if (myTunName != null && element.name == myTunName) continue
+            if (internetNames.isNotEmpty() && element.name !in internetNames) continue
             items.add(NetworkInterface().apply {
                 name = element.name
                 index = element.index
+                // IFF_UP(0x1) | IFF_RUNNING(0x40)：核心按 FlagUp 过滤。
+                flags = 0x1 or 0x40
                 runCatching { mtu = element.mtu }
                 addresses = StringListIterator(
                     element.interfaceAddresses.mapNotNull { ia ->

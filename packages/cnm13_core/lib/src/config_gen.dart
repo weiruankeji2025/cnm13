@@ -266,6 +266,16 @@ Map<String, dynamic> generateSingBoxConfig(
           'type': 'https',
           'tag': 'dns-remote',
           'server': options.remoteDnsServer,
+          'path': '/dns-query',
+          // DoH 用 IP 直连时必须显式 SNI/Host（v1.1.4）：省略时
+          // sing-box 以 IP 作 server_name，Cloudflare 证书虽含 IP SAN
+          // 多数能过，但经节点出口时个别中间设备按 SNI 拦截 IP 形态
+          // ClientHello，DNS 全灭表现为所有节点转发 RST。
+          if (options.remoteDnsServer == '1.1.1.1' ||
+              options.remoteDnsServer == '1.0.0.1') ...{
+            'headers': {'Host': 'cloudflare-dns.com'},
+            'tls': {'enabled': true, 'server_name': 'cloudflare-dns.com'},
+          },
           'detour': 'proxy'
         },
         {
@@ -378,6 +388,16 @@ Map<String, dynamic> generateSingBoxConfig(
 /// 本地 DNS 解析器（dial/route 共用）：直连解析、优先 IPv4。
 const _localResolver = {'server': 'dns-local', 'strategy': 'prefer_ipv4'};
 
+/// 生效 ALPN：裸 TCP 剥离 h2（见 tls 块注释），其余原样透传。
+List<String> _effectiveAlpn(ProxyNode n) {
+  if (n.alpn == null || n.alpn!.isEmpty) return const [];
+  var list = n.alpn!.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+  final net = (n.network ?? '').toLowerCase();
+  final bareTcp = net.isEmpty || net == 'tcp';
+  if (bareTcp) list = list.where((e) => e != 'h2').toList();
+  return list;
+}
+
 Map<String, dynamic> _ruleSet(String tag, String url, String? localDir) =>
     localDir != null
         ? {
@@ -427,10 +447,16 @@ Map<String, dynamic> _outbound(ProxyNode n, ConfigOptions options) {
           vmessSecurity.contains(n.security) ? n.security : 'auto';
     case Protocol.vless:
       base['uuid'] = n.uuid;
-      if (n.flow != null) base['flow'] = n.flow;
+      if (n.flow != null && n.flow!.trim().isNotEmpty) base['flow'] = n.flow!.trim();
     case Protocol.shadowsocks:
       base['method'] = n.method;
       base['password'] = n.password;
+      if (n.plugin != null && n.plugin!.isNotEmpty) {
+        base['plugin'] = n.plugin;
+        if (n.pluginOpts != null && n.pluginOpts!.isNotEmpty) {
+          base['plugin_opts'] = n.pluginOpts;
+        }
+      }
     case Protocol.trojan:
     case Protocol.anytls:
       base['password'] = n.password;
@@ -463,7 +489,9 @@ Map<String, dynamic> _outbound(ProxyNode n, ConfigOptions options) {
   // 否则无 tls 块整份配置启动失败（全链路审查）。
   final forceTls = n.protocol == Protocol.anytls ||
       n.protocol == Protocol.tuic ||
-      n.protocol == Protocol.hysteria2;
+      n.protocol == Protocol.hysteria2 ||
+      n.protocol == Protocol.trojan ||
+      (n.publicKey != null && n.publicKey!.isNotEmpty);
   final isQuic = n.protocol == Protocol.tuic ||
       n.protocol == Protocol.hysteria2;
   if (n.tls || forceTls) {
@@ -471,12 +499,24 @@ Map<String, dynamic> _outbound(ProxyNode n, ConfigOptions options) {
       'enabled': true,
       if (n.sni != null && n.sni!.isNotEmpty) 'server_name': n.sni,
       'insecure': n.insecure,
-      if (n.alpn != null && n.alpn!.isNotEmpty)
-        'alpn': n.alpn!.split(',').where((e) => e.isNotEmpty).toList(),
+      // 裸 TCP（无 ws/grpc/http 传输）剥离 alpn 的 h2：服务端协商
+      // h2 后会把原始协议字节当 HTTP/2 解析并 RST，TCP 延迟却正常。
+      if (_effectiveAlpn(n).isNotEmpty) 'alpn': _effectiveAlpn(n),
       // Reality 必须带 uTLS；uTLS/fragment 只适用于 TCP TLS，
       // 套到 QUIC（Hy2/TUIC）是无效/致命字段，一律剥离。
-      if (!isQuic && (n.fingerprint != null || n.publicKey != null))
-        'utls': {'enabled': true, 'fingerprint': n.fingerprint ?? 'chrome'},
+      if (!isQuic &&
+          ((n.fingerprint != null &&
+                  n.fingerprint!.trim().isNotEmpty &&
+                  n.fingerprint!.trim().toLowerCase() != 'none') ||
+              n.publicKey != null))
+        'utls': {
+          'enabled': true,
+          'fingerprint': (n.fingerprint == null ||
+                  n.fingerprint!.trim().isEmpty ||
+                  n.fingerprint!.trim().toLowerCase() == 'none')
+              ? 'chrome'
+              : n.fingerprint!.trim()
+        },
       if (options.tlsFragment && !isQuic && n.publicKey == null)
         'fragment': true,
       if (options.tlsFragment && !isQuic && n.publicKey == null)
@@ -627,8 +667,11 @@ Map<String, dynamic> _groupOutbound(
       'idle_timeout': '30m',
     };
   }
-  final preferredId = group.selectedNodeId ?? selectedId;
-  final preferred = members.where((n) => n.id == preferredId).firstOrNull;
+  // 组内选中 id 失效（订阅刷新换 id）时回退全局选中，不能静默
+  // 选第一个成员——第一个若是失效/信息类节点，UI 显示的节点
+  // 延迟正常但实际出口全 RST（v1.1.4 审查）。
+  final preferred = members.where((n) => n.id == group.selectedNodeId).firstOrNull ??
+      members.where((n) => n.id == selectedId).firstOrNull;
   return {
     'type': 'selector',
     'tag': group.tag,
