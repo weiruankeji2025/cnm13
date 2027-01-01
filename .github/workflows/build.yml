@@ -96,11 +96,13 @@ jobs:
         shell: bash
         run: |
           cp -r lib /tmp/cnm13-lib
+          cp -r test /tmp/cnm13-test
           cp pubspec.yaml /tmp/cnm13-pubspec.yaml
           cp README.md /tmp/cnm13-README.md
           flutter create --platforms=android --project-name cnm13 --org org.weiruan .
           rm -rf lib test
           mv /tmp/cnm13-lib lib
+          mv /tmp/cnm13-test test
           cp /tmp/cnm13-pubspec.yaml pubspec.yaml
           cp /tmp/cnm13-README.md README.md
           # 专有图标覆盖 flutter create 默认图标（红色 C 形标志）
@@ -116,7 +118,14 @@ jobs:
           cp android-src/kotlin/org/weiruan/cnm13/*.kt "$KT/"
           python3 android-src/patch_android.py
           grep -n "Cnm13VpnService" android/app/src/main/AndroidManifest.xml
+          # Android 14+ specialUse 前台服务必须配专用权限，缺失点连接闪退
+          grep -q "FOREGROUND_SERVICE_SPECIAL_USE" android/app/src/main/AndroidManifest.xml
+          grep -q 'foregroundServiceType="specialUse"' android/app/src/main/AndroidManifest.xml
       - run: flutter pub get
+      - name: flutter analyze + UI 测试
+        run: |
+          flutter analyze
+          flutter test
       # 分架构打包：每个 APK 只含对应 ABI 的 libbox .so + Flutter 引擎。
       # --target-platform 写死三架构，避免默认集合随 Flutter 版本漂移；
       # 不含 android-x86（32 位 x86，Flutter 已无此引擎、libbox 的
