@@ -399,8 +399,9 @@ Map<String, dynamic> _outbound(ProxyNode n, ConfigOptions options) {
     case Protocol.anytls:
     case Protocol.hysteria2:
       base['password'] = n.password;
-      if (n.obfs != null)
+      if (n.obfs != null) {
         base['obfs'] = {'type': n.obfs, 'password': n.obfsPassword};
+      }
     case Protocol.tuic:
       base['uuid'] = n.uuid;
       base['password'] = n.password;

@@ -85,7 +85,7 @@ Future<StateStorage> resolveStateStorage() async {
       legacyPaths: [
         // 核心配置目录同级旧猜测位置与临时目录回退位置，
         // 主文件缺失时迁移读取，避免旧数据找不回。
-        '$base${sep}.cnm13${sep}state.json',
+        '$base$sep.cnm13${sep}state.json',
         tempState,
       ],
     ),

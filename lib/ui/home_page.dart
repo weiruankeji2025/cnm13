@@ -4306,7 +4306,7 @@ class _HomePageState extends State<HomePage> {
                   Navigator.of(dialogContext)
                       .pop(core.HotkeySpec.parse(controller.text));
                 } on FormatException catch (e) {
-                  setDialogState(() => error = '${e.message}');
+                  setDialogState(() => error = e.message);
                 }
               },
               child: const Text('保存'),

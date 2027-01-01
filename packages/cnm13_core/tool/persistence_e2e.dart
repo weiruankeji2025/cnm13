@@ -5,8 +5,8 @@ import 'package:cnm13_core/cnm13_core.dart';
 /// 持久化跨进程 e2e（v0.3.2）：模拟真实「添加节点→关软件→重开」。
 ///
 /// 用法：
-///   dart run tool/persistence_e2e.dart save <state.json 路径>
-///   dart run tool/persistence_e2e.dart load <state.json 路径>
+///   dart run tool/persistence_e2e.dart save state.json路径
+///   dart run tool/persistence_e2e.dart load state.json路径
 /// save 进程先存一次空状态（复刻先切主题让文件已存在），再加假节点
 /// 保存后退出；load 进程重新加载并校验节点/订阅/选中/主题都在，
 /// 不在则退出码 1。测试用假节点，不含任何真实凭据。

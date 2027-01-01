@@ -74,7 +74,7 @@ SystemProxyState parseRegQuery(String out) {
 
 /// 接管时写入的 ProxyOverride（纯函数，可单测）：保留用户原有条目，
 /// 并确保本地地址全部直连——localhost、整个 127.* 回环段、::1 与
-/// <local>（无点主机名）。缺 127.* 时浏览器访问 127.0.0.2 等回环
+/// `local`（无点主机名）。缺 127.* 时浏览器访问 127.0.0.2 等回环
 /// 地址会绕进自家代理形成回环/额外延迟。
 String buildProxyOverride(String? current) {
   final entries = <String>[];
@@ -91,7 +91,7 @@ String buildProxyOverride(String? current) {
     '127.*',
     '127.0.0.1',
     '::1',
-    '<local>',
+    '`local`',
   ]) {
     add(local);
   }
@@ -372,7 +372,7 @@ class WindowsSystemProxy {
 }
 
 /// PAC 本地托管（v0.4.0）：Windows AutoConfigURL 指向
-/// http://127.0.0.1:<port>/proxy.pac，脚本内容由核心层 generatePacScript 生成。
+/// http://127.0.0.1:端口/proxy.pac，脚本内容由核心层 generatePacScript 生成。
 class PacServer {
   HttpServer? _server;
   int? get port => _server?.port;

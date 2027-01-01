@@ -22,7 +22,7 @@ import 'policy.dart';
 ///   没有 Clash API，真实延迟改走经代理 HTTP 探测；
 /// - TUN 暂不支持（路线图第 4 项单独做），开 TUN 时上层明确报错；
 /// - multiplex/tcpFastOpen/tlsFragment 是 sing-box 专有设置，Xray 下忽略；
-/// - DNS 远程服务器走 DoH（https://<remoteDnsServer>/dns-query），
+/// - DNS 远程服务器走 DoH（https://remoteDnsServer/dns-query），
 ///   本地服务器直连；不做 sing-box 式 detour 分流。
 
 /// Xray Stats API 本机端口（dokodemo-door 入站）。

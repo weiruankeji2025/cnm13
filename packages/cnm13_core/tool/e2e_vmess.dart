@@ -1,6 +1,7 @@
-/// 本地 VMess e2e：sing-box A 作 VMess 服务端，cnm13 生成的配置
-/// 作客户端（mixed 入站 -> VMess 出站 -> A -> 本地 HTTP）。
-/// 用法：dart tool/e2e_vmess.dart <输出目录>，再配合 e2e_vmess.sh。
+// ignore_for_file: avoid_print
+// 本地 VMess e2e：sing-box A 作 VMess 服务端，cnm13 生成的配置
+// 作客户端（mixed 入站 -> VMess 出站 -> A -> 本地 HTTP）。
+// 用法：dart tool/e2e_vmess.dart <输出目录>，再配合 e2e_vmess.sh。
 import 'dart:convert';
 import 'dart:io';
 

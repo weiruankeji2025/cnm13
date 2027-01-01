@@ -1,12 +1,12 @@
-/// 本机链路实测配置生成器（不含任何真实节点/订阅）。
-///
-/// 生成三份配置到参数目录：
-/// - direct.json：mixed 入站 12080 -> direct 出站
-/// - chain.json ：mixed 入站 12081 -> SOCKS 出站(127.0.0.1:12080)，
-///   即 cnm13 生成的 SOCKS 节点配置指向上一份 sing-box 的入站，
-///   验证「节点出站 + 入站转发」整条链路。
-/// - all-protocols.json：每种协议各一个示例节点（example.com 占位），
-///   只用于 `sing-box check` 校验生成器与核心版本兼容，不发起连接。
+// 本机链路实测配置生成器（不含任何真实节点/订阅）。
+//
+// 生成三份配置到参数目录：
+// - direct.json：mixed 入站 12080 -> direct 出站
+// - chain.json ：mixed 入站 12081 -> SOCKS 出站(127.0.0.1:12080)，
+//   即 cnm13 生成的 SOCKS 节点配置指向上一份 sing-box 的入站，
+//   验证「节点出站 + 入站转发」整条链路。
+// - all-protocols.json：每种协议各一个示例节点（example.com 占位），
+//   只用于 `sing-box check` 校验生成器与核心版本兼容，不发起连接。
 import 'dart:convert';
 import 'dart:io';
 

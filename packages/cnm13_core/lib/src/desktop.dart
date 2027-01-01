@@ -1,8 +1,8 @@
-/// 桌面端托盘/全局热键的纯逻辑（v0.6.0）：热键规格解析、托盘菜单模型。
-///
-/// 这里不碰任何平台 API，只做可单测的字符串/数值变换；
-/// Windows 实现（Shell_NotifyIcon/RegisterHotKey 等）在 UI 层
-/// lib/ui/tray_hotkey.dart，安卓端不引用本文件的运行时行为。
+// 桌面端托盘/全局热键的纯逻辑（v0.6.0）：热键规格解析、托盘菜单模型。
+//
+// 这里不碰任何平台 API，只做可单测的字符串/数值变换；
+// Windows 实现（Shell_NotifyIcon/RegisterHotKey 等）在 UI 层
+// lib/ui/tray_hotkey.dart，安卓端不引用本文件的运行时行为。
 
 /// 全局热键规格，如 Ctrl+Shift+P。
 class HotkeySpec {
