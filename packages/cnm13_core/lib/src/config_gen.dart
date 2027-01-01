@@ -199,14 +199,13 @@ Map<String, dynamic> generateSingBoxConfig(
     // sing-box 1.13+ 入站 legacy sniff 字段已移除（1.14.12 check 实测
     // FATAL），只能用 route rule action；该 action 默认不覆盖目标地址
     // （等价旧 sniff_override_destination: false，该字段在 action 里不存在）。
-    if (options.sniff)
-      {
-        'action': 'sniff',
-        'sniffer': ['tls', 'http', 'quic']
-      },
+    // 对齐官方示例 client.md：sniff 不限 sniffer（含 dns），
+    // 否则 DNS 包嗅探不出 protocol:dns。
+    if (options.sniff) {'action': 'sniff'},
     // TUN 下劫持全部 53 端口 DNS 进核心解析器。必须排在 UDP
     // block 之前：关 UDP 时 UDP/53 先被 block 则系统 DNS 全挂
     // （全链路审查发现）。
+    if (options.tun) {'protocol': 'dns', 'action': 'hijack-dns'},
     if (options.tun) {'port': 53, 'action': 'hijack-dns'},
     if (!options.udpEnabled) {'network': 'udp', 'outbound': 'block'},
     // 用户自定义规则排在内置规则之前，优先命中。
@@ -217,8 +216,20 @@ Map<String, dynamic> generateSingBoxConfig(
     // （Clash 系）普遍默认 block quic。直连模式不拦。排在自定义
     // 规则之后：用户显式指定的域名/IP 分流优先于通用 QUIC 阻断。
     {'ip_is_private': true, 'outbound': 'direct'},
+    // 对齐官方示例：853(DoT)+UDP443(QUIC)+STUN 用 reject
+    // （UDP 回 ICMP 不可达，浏览器立即回退 TCP；block 出站
+    // 不回 ICMP，Chrome HTTP/3 久等重试表现为长时间空白）。
     if (options.udpEnabled && effectiveMode != ProxyMode.direct)
-      {'network': 'udp', 'port': 443, 'outbound': 'block'},
+      {
+        'type': 'logical',
+        'mode': 'or',
+        'rules': [
+          {'port': 853},
+          {'network': 'udp', 'port': 443},
+          {'protocol': 'stun'},
+        ],
+        'action': 'reject',
+      },
   ];
   String finalOut;
   switch (effectiveMode) {
@@ -333,10 +344,11 @@ Map<String, dynamic> generateSingBoxConfig(
           // 流量进 TUN 后无地址可用；dns_address 取每族下一地址。
           'address': ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'],
           'mtu': 9000,
-          // 1.14 dns_mode/dns_address：auto_route 默认 hijack，
-          // 写死避免安卓 libbox dnsServerAddress 为空时系统无 DNS。
-          'dns_mode': 'hijack',
-          'dns_address': ['172.19.0.2', 'fdfe:dcba:9876::2'],
+          // 不写 dns_mode/dns_address（v1.1.6 对齐官方示例）：
+          // auto_route 时 dns_mode 默认 hijack，dns_address
+          // 不写核心自动取下一地址并在 JudgeFlow 层直达劫持；
+          // 显式写死会使核心自动劫持失效（inbound.go 仅
+          // DNSAddress 为空时填 dnsHijackAddress）。
           // 写死默认路由：安卓 openTun 靠 libbox inet4/6RouteAddress
           // 加路由，为空时旧版不加任何路由、流量不进 TUN（假连接
           // v1.1.1 真机：已连接、网页不通、流量 0）。

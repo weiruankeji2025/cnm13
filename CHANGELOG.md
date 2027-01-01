@@ -1,5 +1,11 @@
 # 更新日志
 
+## v1.1.6（2027-01-02）对齐官方 SFA/sing-box 增量修复（guo 补丁）
+
+- 去 setUnderlyingNetworks、默认接口同步预置立即上报、expensive/constrained 恒 false、onLost 报空不猜替补；getInterfaces 对齐 SFA 全字段（type/dns/gateway/metered/flags）；findConnectionOwner 真实现；openTun DNS 按 dnsMode、系统 HTTP 代理带 bypass。
+- 安卓 stack 钉 system、platform.http_proxy 走本地 mixed；sniff 不限 sniffer、protocol dns+port53 双 hijack；853/UDP443/STUN logical reject；tun 不写 dns_mode/dns_address 走核心默认 hijack。
+- 未真机验证，等 guo 复测。
+
 ## v1.1.5（2027-01-01）安卓连上后很快断增量修复（guo 补丁）
 
 - guo 真机测 v1.1.4：绕过大陆真连通探活 187ms，刚能打开

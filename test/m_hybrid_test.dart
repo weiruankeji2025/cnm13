@@ -69,7 +69,7 @@ void main() {
   testWidgets('桌面 M 版：侧栏系统代理卡+深色大卡+模式钮+节点卡',
       (tester) async {
     await pumpHome(tester, const Size(1280, 860));
-    expect(find.text('v1.1.5'), findsOneWidget);
+    expect(find.text('v1.1.6'), findsOneWidget);
     expect(find.text('系统代理'), findsWidgets);
     expect(find.textContaining('已开启'), findsWidgets);
     expect(find.textContaining('当前代理组'), findsOneWidget);

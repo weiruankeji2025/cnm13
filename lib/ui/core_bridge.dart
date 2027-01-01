@@ -563,15 +563,26 @@ class RealCoreBridge implements CoreBridge {
       }
       final config = _configFor(node, tun: true, request: request);
       // 安卓 TUN 由 VpnService 管理：interface_name/strict_route 是
-      // 桌面字段，官方 SFA 明确 interface_name 在安卓不可用，去掉
-      // 避免核心校验/建 TUN 失败。stack 去掉走核心默认 system
-      // （SFA 安卓默认 system；mixed 的 gVisor TCP 在 libbox 上
-      // 是额外变量，v1.1.1 假连接排查时一并对齐官方默认）。
+      // 桌面字段，去掉避免核心校验/建 TUN 失败。
       for (final inbound in (config['inbounds'] as List? ?? const [])) {
         if (inbound is Map && inbound['type'] == 'tun') {
           inbound.remove('interface_name');
           inbound.remove('strict_route');
-          inbound.remove('stack');
+          // 显式钉 stack=system（v1.1.6）：删字段走默认时，
+          // libbox 带 gvisor tag 默认 mixed（system TCP +
+          // gVisor UDP），不带才 system，变量不可控。官方
+          // 文档 tun.md stack 默认值以 build tag 为准。
+          inbound['stack'] = 'system';
+          // platform.http_proxy（对齐 SFA 默认 systemProxyEnabled）：
+          // Chrome 等应用走已验证通的本地 mixed 代理，其余
+          // 流量走 TUN。openTun 侧 setHttpProxy 落地。
+          inbound['platform'] = {
+            'http_proxy': {
+              'enabled': true,
+              'server': '127.0.0.1',
+              'server_port': _mixedPort,
+            },
+          };
           // endpoint_independent_nat 只对 gVisor/mixed 栈有意义，
           // 安卓 system 栈下是 no-op，删掉免误导排障（v1.1.5）。
           inbound.remove('endpoint_independent_nat');
