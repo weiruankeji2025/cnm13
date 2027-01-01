@@ -1,0 +1,53 @@
+name: release-v116
+on:
+  push:
+    paths: ['.github/workflows/release-v116.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifacts from CI run 53168637595
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir -p dl out
+          for name in cnm13-android-arm64-v8a cnm13-android-armeabi-v7a cnm13-android-x86_64 cnm13-windows-x64; do
+            gh run download 53168637595 -R ${{ github.repository }} -n "$name" -D "dl/$name"
+          done
+          find dl -type f | sort
+          cp dl/cnm13-android-arm64-v8a/cnm13-v1.1.6-arm64-v8a.apk out/
+          cp dl/cnm13-android-armeabi-v7a/cnm13-v1.1.6-armeabi-v7a.apk out/
+          cp dl/cnm13-android-x86_64/cnm13-v1.1.6-x86_64.apk out/
+          cp dl/cnm13-windows-x64/* out/
+          cd out && sha256sum cnm13-* > SHA256SUMS.txt && ls -lh && cat SHA256SUMS.txt
+      - name: Create release v1.1.6
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'EOF'
+          ## v1.1.6 - Align with official SFA/sing-box (guo fix, not yet verified on a real device)
+
+          > **Note: the guo fix in this release has not yet been verified on a real device.** CI run 53168637595 is fully green (Android arm64-v8a / armeabi-v7a / x86_64 and Windows x64), but real-device validation of the guo-related fix is still pending.
+
+          ### Changes
+          - Removed `setUnderlyingNetworks` / default-interface preset / `getInterfaces` enumeration, aligning with official SFA/sing-box behavior (the guo fix; **not yet verified on a real device**).
+          - Route rules: `clash_mode direct/global` first, then private IPs direct, then sniff, then DNS hijack (official order).
+          - DNS: `independent_cache` enabled; `store_dns` disabled; `default_domain_resolver` uses local DNS.
+          - `auto_detect_interface` defaults to true; `strict_route` follows the user setting; MTU 9000.
+          - health check: QUIC rejected, and UDP-off still blocks.
+          - Android version 1.1.6+116; Windows 1.1.6.
+
+          ### Downloads
+          - Android arm64-v8a (most phones): `cnm13-v1.1.6-arm64-v8a.apk`
+          - Android armeabi-v7a (older 32-bit devices): `cnm13-v1.1.6-armeabi-v7a.apk`
+          - Android x86_64 (emulators): `cnm13-v1.1.6-x86_64.apk`
+          - Windows x64: `cnm13-v1.1.6-windows-x64.zip` (portable) or `cnm13-v1.1.6-windows-x64-setup.exe` (installer)
+          - Verify downloads against `SHA256SUMS.txt`.
+
+          iOS / HarmonyOS: unsigned source/build only, not included in this release.
+          EOF
+          gh release create v1.1.6 out/* -R ${{ github.repository }} --latest --title "v1.1.6 - Align with official SFA/sing-box (guo fix, not yet verified on a real device)" --notes-file notes.md
