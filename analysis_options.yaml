@@ -2,6 +2,10 @@ include: package:flutter_lints/flutter.yaml
 
 analyzer:
   exclude:
+    # 嵌套包测试用 package:test，根包无此 dev 依赖，CI 全新检出时
+    # 根 flutter analyze 会报 uri_does_not_exist 级联 1212 error（build #130）。
+    # 核心单测由独立 job 在 packages/cnm13_core 内 dart analyze + dart test。
+    - packages/cnm13_core/test/**
     - ui-m-hybrid/**
     - ui-redesign-20261230/**
     - dist/**
