@@ -1,0 +1,17 @@
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  exclude:
+    - ui-m-hybrid/**
+    - ui-redesign-20261230/**
+    - dist/**
+    - build/**
+
+linter:
+  rules:
+    unnecessary_string_interpolations: false
+    unnecessary_brace_in_string_interps: false
+    unintended_html_in_doc_comment: false
+    avoid_print: false
+    curly_braces_in_flow_control_structures: false
+    dangling_library_doc_comments: false
