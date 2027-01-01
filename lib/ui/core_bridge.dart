@@ -406,8 +406,11 @@ class RealCoreBridge implements CoreBridge {
         'geoip-cn',
         'geosite-category-ads-all',
       ]) {
-        final data = await rootBundle.load('assets/rules/$name.srs');
-        final bytes = data.buffer.asUint8List();
+        // 规则集以 base64 文本随包（.srs.b64），启动时解码释放；
+        // 二进制资产无法经文本快照推送进仓，base64 保证源码自包含。
+        final encoded =
+            await rootBundle.loadString('assets/rules/$name.srs.b64');
+        final bytes = base64Decode(encoded.replaceAll(RegExp(r'\s'), ''));
         // SRS 魔数 'SRS' + 版本字节，防空文件/损坏包混入。
         if (bytes.length < 1024 ||
             bytes[0] != 0x53 ||

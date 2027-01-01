@@ -39,6 +39,6 @@ flutter:
     # Windows 托盘图标（v0.6.0，运行时解到临时目录供 LoadImageW 读取）。
     - assets/logo.ico
     # 内置规则集（v1.1.1，SagerNet 官方 .srs 共约108KB，启动零网络依赖）
-    - assets/rules/geosite-cn.srs
-    - assets/rules/geoip-cn.srs
-    - assets/rules/geosite-category-ads-all.srs
+    - assets/rules/geosite-cn.srs.b64
+    - assets/rules/geoip-cn.srs.b64
+    - assets/rules/geosite-category-ads-all.srs.b64
