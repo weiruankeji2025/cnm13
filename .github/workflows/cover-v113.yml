@@ -44,4 +44,4 @@ jobs:
           git config user.email github-actions@github.com
           git add dist/v1.1.3/cover-v113.png
           git commit -m 'dist: cover-v113.png' || echo 'no change'
-          git push
+          git pull --rebase origin main && git push origin HEAD:main
