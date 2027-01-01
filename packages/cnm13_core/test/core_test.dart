@@ -324,7 +324,12 @@ proxies:
       expect((d['dns'] as Map).containsKey('rules'), isFalse);
     });
     test('default_domain_resolver 与 clash_api', () {
-      final c = generateSingBoxConfig(const [], null, ProxyMode.direct);
+      // 空节点 fail-closed 明确报错（空 selector 核心起不来），
+      // 不再生成带病配置；本测试给一个节点验 resolver/clash_api。
+      expect(() => generateSingBoxConfig(const [], null, ProxyMode.direct),
+          throwsArgumentError);
+      final nodes = [parseShareLink('trojan://pw@a.example.com:443#A')!];
+      final c = generateSingBoxConfig(nodes, null, ProxyMode.direct);
       expect((c['route'] as Map)['default_domain_resolver'],
           {'server': 'dns-local', 'strategy': 'prefer_ipv4'});
       final api = ((c['experimental'] as Map)['clash_api'] as Map);
