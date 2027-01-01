@@ -252,7 +252,15 @@ Map<String, dynamic> generateSingBoxConfig(
           'server': options.remoteDnsServer,
           'detour': 'proxy'
         },
-        {'type': 'udp', 'tag': 'dns-local', 'server': options.localDnsServer},
+        {
+          'type': 'udp',
+          'tag': 'dns-local',
+          'server': options.localDnsServer,
+          // 本地 DNS 必须直连出站：不写 detour 时核心用默认出站，
+          // 安卓 TUN 下可能经 proxy 选择器绕回节点、节点域名解析
+          // 与代理互相等待，表现为已连接但转发不通（v1.1.2）。
+          'detour': 'direct'
+        },
       ],
       // DNS 分流（绕过大陆/规则模式）：大陆域名走本地 DNS 直连解析
       // （快、且拿到国内 CDN 就近 IP），其余走远程 DoH 经代理
@@ -291,8 +299,20 @@ Map<String, dynamic> generateSingBoxConfig(
           // 固定网卡名：失败回滚/残留清理时能按名定位，
           // 也方便用户在适配器列表里认出 cnm13 的网卡。
           'interface_name': 'cnm13-tun',
-          'address': ['172.19.0.1/30'],
+          // 双栈地址（对照 SFA 模板）：只有 IPv4 地址时安卓
+          // VpnService 无 IPv6 地址却可能收到 ::/0 路由，IPv6
+          // 流量进 TUN 后无地址可用；dns_address 取每族下一地址。
+          'address': ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'],
           'mtu': 9000,
+          // 1.14 dns_mode/dns_address：auto_route 默认 hijack，
+          // 写死避免安卓 libbox dnsServerAddress 为空时系统无 DNS。
+          'dns_mode': 'hijack',
+          'dns_address': ['172.19.0.2', 'fdfe:dcba:9876::2'],
+          // 写死默认路由：安卓 openTun 靠 libbox inet4/6RouteAddress
+          // 加路由，为空时旧版不加任何路由、流量不进 TUN（假连接
+          // v1.1.1 真机：已连接、网页不通、流量 0）。
+          'route_address': ['0.0.0.0/0', '::/0'],
+          'endpoint_independent_nat': true,
           // auto_route 把默认路由指向 TUN；strict_route 在
           // Windows 加防火墙规则防多宿主 DNS 泄漏（官方文档）。
           // 两者都需管理员权限，上层连接前先查提权。

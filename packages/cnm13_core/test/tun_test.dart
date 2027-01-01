@@ -22,7 +22,10 @@ void main() {
       expect(tun['strict_route'], isTrue);
       expect(tun['interface_name'], 'cnm13-tun');
       expect(tun['mtu'], 9000);
-      expect(tun['address'], ['172.19.0.1/30']);
+      expect(tun['address'], ['172.19.0.1/30', 'fdfe:dcba:9876::1/126']);
+      expect(tun['dns_mode'], 'hijack');
+      expect(tun['dns_address'], ['172.19.0.2', 'fdfe:dcba:9876::2']);
+      expect(tun['route_address'], ['0.0.0.0/0', '::/0']);
       // mixed 入站保留（本地代理/自检仍可用）
       expect(
           (c['inbounds'] as List).any((i) => (i as Map)['type'] == 'mixed'),

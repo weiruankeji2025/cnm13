@@ -1,5 +1,31 @@
 # 更新日志
 
+## v1.1.2（2027-01-01）安卓假连接修复：TUN 转发链对齐 SFA
+
+- guo 真机实测 v1.1.1 安卓：绕过大陆已连接（规则集内置
+  生效），但后台打开网页失败、探活失败 1 次、上下行 0，
+  假连接（显示已连接实际不通），不是探活误报。
+- 对照 sing-box 官方安卓客户端 SFA 排查转发链，修四处：
+  1. openTun 路由兜底：libbox inet4/6RouteAddress 为空时
+     旧版不加任何路由、流量不进 TUN；按 SFA 兜底
+     addRoute 0.0.0.0/0 与 ::/0，配置同时写死
+     route_address 双默认路由。
+  2. DNS 兜底：dnsServerAddress 为空时 addDnsServer
+     172.19.0.2；TUN 配置补双栈地址、dns_mode hijack、
+     dns_address、endpoint_independent_nat；dns-local
+     明确 detour direct，防本地解析绕 proxy 互相等待。
+  3. 默认接口监控对齐 SFA DefaultNetworkListener：
+     registerBestMatchingNetworkCallback（API 31+）/
+     requestNetwork（28-30）只盯默认网络，旧版
+     registerNetworkCallback 收所有匹配网络、后到覆盖、
+     任一 onLost 报无默认接口；初始 activeNetwork 过滤
+     VPN 本身；setUnderlyingNetworks 同步底层网络。
+  4. getInterfaces 排除 VPN 网络、IPv6 地址去 %scope；
+     安卓 TUN stack 去掉走核心默认 system（SFA 默认）。
+- 安卓连接后立即经本地代理自检并如实显示，探活首探提前
+  到连接后 5 秒，不再等 20 秒才暴露假连接。
+- 未真机验证：安卓转发（招募复测）、鸿蒙编译。
+
 ## v1.1.1（2027-01-01）安卓连接失败紧急修复：规则集内置
 
 - guo 真机实测 v1.1.0 安卓：不闪退、M 版主页正常，但「绕过

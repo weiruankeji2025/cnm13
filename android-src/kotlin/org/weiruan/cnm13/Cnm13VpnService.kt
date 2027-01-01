@@ -15,6 +15,8 @@ import android.net.NetworkRequest
 import android.net.ProxyInfo
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import io.nekohasekai.libbox.BridgeOptions
@@ -54,6 +56,11 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
     private var commandServer: CommandServer? = null
     private var tunFd: ParcelFileDescriptor? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile private var defaultNetwork: Network? = null
+    @Volatile private var interfaceListener: InterfaceUpdateListener? = null
+    private val callbackHandler by lazy {
+        Handler(HandlerThread("cnm13-network-callback").apply { start() }.looper)
+    }
     @Volatile private var lastConfig: String? = null
     @Volatile private var lastNodeName: String = ""
 
@@ -83,7 +90,7 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
                     tempPath = context.cacheDir.absolutePath
                     fixAndroidStack = true
                     logMaxLines = 300L
-                    appVersion = "1.1.0"
+                    appVersion = "1.1.2"
                 })
                 setupDone = true
             }
@@ -290,29 +297,55 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
         addAddresses(options.inet4Address)
         addAddresses(options.inet6Address)
         if (options.autoRoute) {
+            // DNS：libbox 给的 dnsServerAddress 可能为空（配置未写
+            // dns_address 时），为空时系统无 DNS、网页全挂；兜底
+            // 用 TUN 地址下一跳 172.19.0.2（核心 hijack-dns 处理）。
+            var dnsCount = 0
             val dns = options.dnsServerAddress
-            while (dns.hasNext()) builder.addDnsServer(dns.next())
+            while (dns.hasNext()) {
+                builder.addDnsServer(dns.next())
+                dnsCount++
+            }
+            if (dnsCount == 0) builder.addDnsServer("172.19.0.2")
+            // 路由：对照 SFA openTun——routeAddress 为空时必须兜底
+            // addRoute 0.0.0.0/0 与 ::/0。旧版为空时不加任何路由，
+            // 流量不进 TUN，表现为已连接但网页不通、流量 0
+            // （v1.1.1 guo 真机假连接）。
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                fun addRoutes(it: RoutePrefixIterator, exclude: Boolean) {
+                fun addRoutes(it: RoutePrefixIterator, exclude: Boolean): Int {
+                    var count = 0
                     while (it.hasNext()) {
                         val p = it.next()
                         val prefix = IpPrefix(InetAddress.getByName(p.address()), p.prefix())
                         if (exclude) builder.excludeRoute(prefix) else builder.addRoute(prefix)
+                        count++
                     }
+                    return count
                 }
-                addRoutes(options.inet4RouteAddress, false)
-                addRoutes(options.inet6RouteAddress, false)
+                if (addRoutes(options.inet4RouteAddress, false) == 0) {
+                    builder.addRoute("0.0.0.0", 0)
+                }
+                if (addRoutes(options.inet6RouteAddress, false) == 0) {
+                    builder.addRoute("::", 0)
+                }
                 addRoutes(options.inet4RouteExcludeAddress, true)
                 addRoutes(options.inet6RouteExcludeAddress, true)
             } else {
-                fun addRoutes(it: RoutePrefixIterator) {
+                fun addRoutes(it: RoutePrefixIterator): Int {
+                    var count = 0
                     while (it.hasNext()) {
                         val p = it.next()
                         builder.addRoute(p.address(), p.prefix())
+                        count++
                     }
+                    return count
                 }
-                addRoutes(options.inet4RouteRange)
-                addRoutes(options.inet6RouteRange)
+                if (addRoutes(options.inet4RouteRange) == 0) {
+                    builder.addRoute("0.0.0.0", 0)
+                }
+                if (addRoutes(options.inet6RouteRange) == 0) {
+                    builder.addRoute("::", 0)
+                }
             }
             val include = options.includePackage
             while (include.hasNext()) {
@@ -331,12 +364,23 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
                     )
                 )
             }
+            // 告诉系统 VPN 的底层网络（校验/默认网络判定要用）；
+            // Builder.setUnderlyingNetworks 需 API 29+，低版本靠
+            // establish 后 VpnService.setUnderlyingNetworks 补。
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                defaultNetwork?.let {
+                    runCatching { builder.setUnderlyingNetworks(arrayOf(it)) }
+                }
+            }
         }
         val pfd = builder.establish()
             ?: error("android: the application is not prepared or is revoked")
         val old = tunFd
         tunFd = pfd
         runCatching { old?.close() }
+        defaultNetwork?.let {
+            runCatching { setUnderlyingNetworks(arrayOf(it)) }
+        }
         return pfd.fd
     }
 
@@ -352,48 +396,79 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
     }
 
     override fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
+        interfaceListener = listener
         val cm = getSystemService(ConnectivityManager::class.java)
+        // 对照 SFA DefaultNetworkListener：用 best-matching/request
+        // 只盯默认网络。旧版 registerNetworkCallback 会收到所有
+        // 匹配网络（WiFi+蜂窝），后到者覆盖默认接口、任一网络
+        // onLost 就报无默认接口，核心出站绑错接口/暂停转发
+        // （v1.1.1 假连接嫌疑之一）。
         val request = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
             .build()
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) = report(network)
             override fun onLinkPropertiesChanged(
                 network: Network,
                 linkProperties: android.net.LinkProperties
-            ) = report(network)
+            ) {
+                if (network == defaultNetwork) report(network)
+            }
 
             override fun onLost(network: Network) {
+                if (network != defaultNetwork) return
+                defaultNetwork = null
                 listener.updateDefaultInterface("", -1, false, false)
             }
 
             private fun report(network: Network) {
-                val name = cm.getLinkProperties(network)?.interfaceName ?: return
-                val index = runCatching {
-                    java.net.NetworkInterface.getByName(name)?.index ?: -1
-                }.getOrDefault(-1)
                 val caps = cm.getNetworkCapabilities(network)
-                val metered = caps?.hasCapability(
-                    NetworkCapabilities.NET_CAPABILITY_NOT_METERED
-                ) == false
-                listener.updateDefaultInterface(name, index, metered, false)
+                if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) return
+                // 接口名/索引可能晚于 onAvailable 就绪（SFA 重试 10 次）。
+                for (times in 0 until 10) {
+                    val name = cm.getLinkProperties(network)?.interfaceName
+                    val index = name?.let {
+                        runCatching {
+                            java.net.NetworkInterface.getByName(it)?.index ?: -1
+                        }.getOrDefault(-1)
+                    } ?: -1
+                    if (name != null && index >= 0) {
+                        defaultNetwork = network
+                        runCatching { setUnderlyingNetworks(arrayOf(network)) }
+                        val metered = caps?.hasCapability(
+                            NetworkCapabilities.NET_CAPABILITY_NOT_METERED
+                        ) == false
+                        listener.updateDefaultInterface(name, index, metered, false)
+                        return
+                    }
+                    Thread.sleep(100)
+                }
             }
         }
         networkCallback = callback
-        cm.registerNetworkCallback(request, callback)
+        when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+                cm.registerBestMatchingNetworkCallback(request, callback, callbackHandler)
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ->
+                cm.requestNetwork(request, callback)
+            else -> cm.registerNetworkCallback(request, callback)
+        }
+        // 初始默认网络：activeNetwork 在 VPN 已起时是 VPN 本身，
+        // 必须过滤 TRANSPORT_VPN，否则核心把 tun 当默认接口。
         cm.activeNetwork?.let { network ->
-            val name = cm.getLinkProperties(network)?.interfaceName
-            if (name != null) {
-                val index = runCatching {
-                    java.net.NetworkInterface.getByName(name)?.index ?: -1
-                }.getOrDefault(-1)
-                listener.updateDefaultInterface(name, index, false, false)
+            val caps = cm.getNetworkCapabilities(network)
+            if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true &&
+                caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) == true
+            ) {
+                callback.onAvailable(network)
             }
         }
     }
 
     override fun closeDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
+        interfaceListener = null
         networkCallback?.let {
             runCatching {
                 getSystemService(ConnectivityManager::class.java)
@@ -407,14 +482,21 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
         val cm = getSystemService(ConnectivityManager::class.java)
         val items = mutableListOf<NetworkInterface>()
         for (network in cm.allNetworks) {
+            val caps = cm.getNetworkCapabilities(network)
+            // 排除 VPN 网络本身，防核心把 tun 当可用出站接口。
+            if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) continue
             val lp = cm.getLinkProperties(network) ?: continue
             val name = lp.interfaceName ?: continue
             val javaIf = runCatching { java.net.NetworkInterface.getByName(name) }
                 .getOrNull()
-            val addresses = lp.linkAddresses.map { "${it.address.hostAddress}/${it.prefixLength}" }
-            val dns = lp.dnsServers.mapNotNull { it.hostAddress }
-            val gateways = lp.routes.mapNotNull { it.gateway?.hostAddress }
-            val caps = cm.getNetworkCapabilities(network)
+            // IPv6 hostAddress 带 %scope，核心 netip 解析会失败；
+            // 经 getByAddress 重构去掉 scope（对照 SFA toPrefix）。
+            fun plain(addr: InetAddress): String =
+                InetAddress.getByAddress(addr.address).hostAddress ?: ""
+            val addresses = lp.linkAddresses.map { "${plain(it.address)}/${it.prefixLength}" }
+            val dns = lp.dnsServers.map { plain(it) }.filter { it.isNotEmpty() }
+            val gateways = lp.routes.mapNotNull { it.gateway?.let { g -> plain(g) } }
+                .filter { it.isNotEmpty() }
             items.add(NetworkInterface().apply {
                 index = javaIf?.index ?: -1
                 mtu = lp.mtu
