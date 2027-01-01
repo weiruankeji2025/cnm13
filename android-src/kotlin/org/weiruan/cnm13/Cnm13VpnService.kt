@@ -68,12 +68,20 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
         const val ACTION_START = "org.weiruan.cnm13.START"
         const val ACTION_STOP = "org.weiruan.cnm13.STOP"
         const val EXTRA_CONFIG = "config"
+        const val EXTRA_CONFIG_PATH = "configPath"
         const val EXTRA_NODE = "nodeName"
         private const val CHANNEL_ID = "cnm13_vpn"
         private const val NOTIFICATION_ID = 13
         @Volatile var running: Boolean = false
             private set
         @Volatile var lastError: String? = null
+            private set
+        // 状态机+generation（全链路审查）：START 到达即清旧错误、
+        // 置 starting，Dart 不再被上次失败的 lastError 毒化重试，
+        // 切节点时 running 不再是旧连接的 true 假成功。
+        @Volatile var state: String = "stopped"
+            private set
+        @Volatile var generation: Int = 0
             private set
 
         @Volatile private var setupDone = false
@@ -90,7 +98,7 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
                     tempPath = context.cacheDir.absolutePath
                     fixAndroidStack = true
                     logMaxLines = 300L
-                    appVersion = "1.1.2"
+                    appVersion = "1.1.3"
                 })
                 setupDone = true
             }
@@ -103,7 +111,14 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
         try {
             when (intent?.action) {
                 ACTION_START -> {
+                    val gen = synchronized(Cnm13VpnService::class.java) { ++generation }
+                    lastError = null
+                    running = false
+                    state = "starting"
                     val config = intent.getStringExtra(EXTRA_CONFIG)
+                        ?: intent.getStringExtra(EXTRA_CONFIG_PATH)?.let { path ->
+                            runCatching { File(path).readText() }.getOrNull()
+                        }
                     val node = intent.getStringExtra(EXTRA_NODE) ?: ""
                     if (config.isNullOrEmpty()) {
                         lastError = "配置为空"
@@ -115,9 +130,13 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
                         return START_NOT_STICKY
                     }
                     startForegroundCompat(node)
-                    safeExecute { startCore(config, node) }
+                    safeExecute { startCore(config, node, startId, gen) }
                 }
-                ACTION_STOP -> safeExecute { stopCore() }
+                ACTION_STOP -> {
+                    val gen = synchronized(Cnm13VpnService::class.java) { ++generation }
+                    state = "stopping"
+                    safeExecute { stopCore(startId, gen) }
+                }
                 else -> {
                     // 系统重启投递空 intent 等：不假装恢复连接，直接停。
                     stopSelf()
@@ -126,8 +145,12 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
             }
         } catch (t: Throwable) {
             running = false
+            state = "stopped"
             lastError = "VPN 服务启动失败：${t.message ?: t.toString()}"
             Log.e("cnm13", "onStartCommand failed", t)
+            // startForegroundService 拉起后未进前台就停，系统按
+            // ForegroundServiceDidNotStartInTime 杀进程；先尽力进前台。
+            runCatching { startForegroundCompat("") }
             runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
             stopSelf()
             return START_NOT_STICKY
@@ -194,7 +217,8 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
             .build()
     }
 
-    private fun startCore(config: String, nodeName: String) {
+    private fun startCore(config: String, nodeName: String, startId: Int = -1, gen: Int = -1) {
+        if (gen >= 0 && gen != generation) return // 已被更新意图取代
         try {
             ensureSetup(this)
             Libbox.checkConfig(config)
@@ -206,48 +230,98 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 commandServer = it
             }
             server.startOrReloadService(config, OverrideOptions())
+            if (gen >= 0 && gen != generation) return
             running = true
+            state = "running"
             lastError = null
             Log.i("cnm13", "core started: $nodeName")
         } catch (e: Throwable) {
-            // libbox 原生层可能抛 Error（.so 缺失/链接失败），一并兜底不闪退。
+            if (gen >= 0 && gen != generation) return
             running = false
+            state = "stopped"
             lastError = e.message ?: e.toString()
             Log.e("cnm13", "core start failed", e)
+            // 失败必须清理半截状态（旧版不关 commandServer/tunFd，
+            // 下次连接复用已坏的 server、旧 TUN 还占着 VPN 槽位，
+            // establish 报 Cannot bind）。closeService 可能回调
+            // serviceStop，stopping 守卫防递归 stopCore。
+            cleanupCore()
             stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            stopSelfCompat(startId)
         }
     }
 
-    private fun stopCore() {
-        running = false
-        runCatching { commandServer?.closeService() }
-        runCatching { tunFd?.close() }
-        tunFd = null
-        runCatching { commandServer?.close() }
-        commandServer = null
+    private val cleanupLock = Any()
+    @Volatile private var destroyed = false
+
+    /** 只关核心/TUN/server，不停服务本身。同一把锁串行化，
+     *  onDestroy 与 executor 并发 cleanup 不双关/不复活。 */
+    private fun cleanupCore() {
+        synchronized(cleanupLock) {
+            running = false
+            runCatching { commandServer?.closeService() }
+            runCatching { tunFd?.close() }
+            tunFd = null
+            runCatching { commandServer?.close() }
+            commandServer = null
+        }
+    }
+
+    /** stopSelf(startId)：只有 startId 仍是最近一次启动命令时才真停。
+     *  旧版无条件 stopSelf()：断开后立刻重连时，STOP 任务在
+     *  executor 里排在 START 之前执行，无条件停服务把正在启动的
+     *  新连接一起停掉，系统解绑 VpnService 后 establish 报
+     *  "Cannot bind org.weiruan.cnm13.Cnm13VpnService"
+     *  （guo v1.1.2 第二次连接真机报错）。带 startId 时若已有更新的
+     *  START 命令到达，本次 stop 不再停服务，新连接在同一实例上
+     *  继续 establish。startId<0（内部调用）才无条件停。 */
+    private fun stopSelfCompat(startId: Int) {
+        if (startId >= 0) stopSelf(startId) else stopSelf()
+    }
+
+    private fun stopCore(startId: Int = -1, gen: Int = -1) {
+        if (gen >= 0 && gen != generation) return
+        state = "stopping"
+        cleanupCore()
+        state = "stopped"
         stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        stopSelfCompat(startId)
     }
 
     override fun onRevoke() {
-        safeExecute { stopCore() }
-        super.onRevoke()
+        // 不调 super（默认 stopSelf 会与 executor 任务并发销毁）；
+        // 带 generation 校验，已有更新 START 时不误杀。
+        val gen = generation
+        safeExecute { stopCore(-1, gen) }
     }
 
     override fun onDestroy() {
-        executor.shutdown()
+        destroyed = true
+        state = "stopped"
+        running = false
+        executor.shutdownNow()
+        // 异步清理避免主线程 closeService 阻塞 ANR；锁保证不与
+        // executor 残余任务并发双关。
+        Thread { runCatching { cleanupCore() } }.start()
         super.onDestroy()
     }
 
     // ---- CommandServerHandler ----
     override fun serviceStop() {
-        safeExecute { stopCore() }
+        // 对齐 SFA：这是 reload/close 流程一环，只同步关 TUN fd
+        // 与核心服务，不停 VpnService 本身、不关 CommandServer。
+        // 旧版排队无条件 stopCore 会杀掉刚重连的新连接。
+        running = false
+        synchronized(cleanupLock) {
+            runCatching { tunFd?.close() }
+            tunFd = null
+            runCatching { commandServer?.closeService() }
+        }
     }
 
     override fun serviceReload() {
         val config = lastConfig ?: return
-        safeExecute { startCore(config, lastNodeName) }
+        safeExecute { startCore(config, lastNodeName, -1) }
     }
 
     override fun getSystemProxyStatus(): SystemProxyStatus =
@@ -277,7 +351,17 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
     override fun usePlatformAutoDetectInterfaceControl(): Boolean = true
 
     override fun autoDetectInterfaceControl(fd: Int) {
-        if (!protect(fd)) error("protect socket failed")
+        // 对照 SFA：protect(fd) 不看返回值、绝不抛错。旧版 protect
+        // 返回 false 就 error()，该异常穿透 Go dial 层把出站连接
+        // 直接打断，mixed 入站对本地客户端 RST，表现为自检
+        // "Connection reset by peer, address=127.0.0.1"、已连接但
+        // 转发不通（guo v1.1.2）。protect 在 TUN 尚未 establish、
+        // 或个别 OEM 上会返回 false，此时抛错只会让所有出站全灭；
+        // 本应用已在 openTun 里 addDisallowedApplication(自身)，
+        // 出站流量本就不进 TUN，protect 失败也不回环。
+        if (!protect(fd)) {
+            Log.w("cnm13", "protect(fd) returned false, ignored")
+        }
     }
 
     override fun openTun(options: TunOptions): Int {
@@ -348,12 +432,22 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 }
             }
             val include = options.includePackage
+            var hasInclude = false
             while (include.hasNext()) {
+                hasInclude = true
                 runCatching { builder.addAllowedApplication(include.next()) }
             }
             val exclude = options.excludePackage
             while (exclude.hasNext()) {
                 runCatching { builder.addDisallowedApplication(exclude.next()) }
+            }
+            // 排除自身流量进 TUN（v2rayNG 等成熟客户端做法；SFA 靠
+            // protect，本应用双保险）：核心出站/DNS 直连底层网络，
+            // 不依赖 protect 成功、不回环。代价是 cnm13 自身流量
+            // （账号同步等）不走代理，符合代理客户端预期。
+            // 有 includePackage 白名单时不能再 disallow（两者互斥）。
+            if (!hasInclude) {
+                runCatching { builder.addDisallowedApplication(packageName) }
             }
             if (options.isHTTPProxyEnabled &&
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
@@ -375,9 +469,15 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
         }
         val pfd = builder.establish()
             ?: error("android: the application is not prepared or is revoked")
-        val old = tunFd
+        // 对照 SFA：只保存最新 fd，不在 reload 时关旧 fd。establish
+        // 已让系统切换到新接口，旧 ParcelFileDescriptor 关闭时机
+        // 不当可能把刚建立的 VPN 网络一并拆掉；旧 fd 随 stopCore
+        // 关闭最新 fd、服务销毁时由系统回收。
+        val oldFd = tunFd
         tunFd = pfd
-        runCatching { old?.close() }
+        // establish 已切换到新接口，关旧 fd 防 reload/切节点泄漏
+        // （serviceStop 同步关是主路径，这里兜底）。
+        if (oldFd != null && oldFd !== pfd) runCatching { oldFd.close() }
         defaultNetwork?.let {
             runCatching { setUnderlyingNetworks(arrayOf(it)) }
         }
@@ -396,6 +496,14 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
     }
 
     override fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
+        // 重复注册先注销旧 callback，防泄漏与旧 listener 继续收更新。
+        networkCallback?.let {
+            runCatching {
+                getSystemService(ConnectivityManager::class.java)
+                    .unregisterNetworkCallback(it)
+            }
+        }
+        networkCallback = null
         interfaceListener = listener
         val cm = getSystemService(ConnectivityManager::class.java)
         // 对照 SFA DefaultNetworkListener：用 best-matching/request
@@ -420,13 +528,23 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
             override fun onLost(network: Network) {
                 if (network != defaultNetwork) return
                 defaultNetwork = null
+                runCatching { setUnderlyingNetworks(null) }
                 listener.updateDefaultInterface("", -1, false, false)
+            }
+
+            override fun onCapabilitiesChanged(
+                network: Network,
+                caps: NetworkCapabilities
+            ) {
+                if (network == defaultNetwork) report(network)
             }
 
             private fun report(network: Network) {
                 val caps = cm.getNetworkCapabilities(network)
                 if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) return
-                // 接口名/索引可能晚于 onAvailable 就绪（SFA 重试 10 次）。
+                // 接口名/索引可能晚于 onAvailable 就绪，重试但不
+                // Thread.sleep 堵回调/核心线程：延时后复查仍是当前
+                // listener 且网络未 lost 再报。
                 for (times in 0 until 10) {
                     val name = cm.getLinkProperties(network)?.interfaceName
                     val index = name?.let {
@@ -443,7 +561,8 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
                         listener.updateDefaultInterface(name, index, metered, false)
                         return
                     }
-                    Thread.sleep(100)
+                    if (interfaceListener !== listener) return
+                    Thread.sleep(20)
                 }
             }
         }
@@ -468,7 +587,10 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
     }
 
     override fun closeDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
+        if (interfaceListener !== listener) return
         interfaceListener = null
+        defaultNetwork = null
+        runCatching { setUnderlyingNetworks(null) }
         networkCallback?.let {
             runCatching {
                 getSystemService(ConnectivityManager::class.java)
@@ -479,44 +601,36 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
     }
 
     override fun getInterfaces(): NetworkInterfaceIterator {
-        val cm = getSystemService(ConnectivityManager::class.java)
+        // 对照 SFA PlatformInterfaceWrapper.getInterfaces：直接枚举
+        // java.net.NetworkInterface，只填 name/index/mtu/addresses。
+        // 旧版自造 gateway/dns/type/metered：routes 里的本地网段
+        // 网关是 0.0.0.0、默认路由网关与本地网关混在一起，核心
+        // 按网关选出站接口时可能选错/判接口不可用，出站被 reset。
+        // 官方不填的字段一律不填（默认值），不给核心喂假数据。
         val items = mutableListOf<NetworkInterface>()
-        for (network in cm.allNetworks) {
-            val caps = cm.getNetworkCapabilities(network)
-            // 排除 VPN 网络本身，防核心把 tun 当可用出站接口。
-            if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) continue
-            val lp = cm.getLinkProperties(network) ?: continue
-            val name = lp.interfaceName ?: continue
-            val javaIf = runCatching { java.net.NetworkInterface.getByName(name) }
-                .getOrNull()
-            // IPv6 hostAddress 带 %scope，核心 netip 解析会失败；
-            // 经 getByAddress 重构去掉 scope（对照 SFA toPrefix）。
-            fun plain(addr: InetAddress): String =
-                InetAddress.getByAddress(addr.address).hostAddress ?: ""
-            val addresses = lp.linkAddresses.map { "${plain(it.address)}/${it.prefixLength}" }
-            val dns = lp.dnsServers.map { plain(it) }.filter { it.isNotEmpty() }
-            val gateways = lp.routes.mapNotNull { it.gateway?.let { g -> plain(g) } }
-                .filter { it.isNotEmpty() }
+        val enumeration = runCatching {
+            java.net.NetworkInterface.getNetworkInterfaces()
+        }.getOrNull()
+        while (enumeration?.hasMoreElements() == true) {
+            val element = enumeration.nextElement()
+            // 跳过 lo/down/TUN 本身，防核心把它们当可用出站接口。
+            if (element.isLoopback) continue
+            if (!runCatching { element.isUp }.getOrDefault(false)) continue
+            if (element.name.startsWith("tun")) continue
+            if (myTunName != null && element.name == myTunName) continue
             items.add(NetworkInterface().apply {
-                index = javaIf?.index ?: -1
-                mtu = lp.mtu
-                this.name = name
-                this.addresses = StringListIterator(addresses)
-                flags = 0
-                type = when {
-                    caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true ->
-                        Libbox.InterfaceTypeWIFI
-                    caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true ->
-                        Libbox.InterfaceTypeCellular
-                    caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true ->
-                        Libbox.InterfaceTypeEthernet
-                    else -> Libbox.InterfaceTypeOther
-                }
-                dnsServer = StringListIterator(dns)
-                gateway = StringListIterator(gateways)
-                metered = caps?.hasCapability(
-                    NetworkCapabilities.NET_CAPABILITY_NOT_METERED
-                ) == false
+                name = element.name
+                index = element.index
+                runCatching { mtu = element.mtu }
+                addresses = StringListIterator(
+                    element.interfaceAddresses.mapNotNull { ia ->
+                        runCatching {
+                            val plain = InetAddress.getByAddress(ia.address.address)
+                                .hostAddress ?: return@runCatching null
+                            "$plain/${ia.networkPrefixLength}"
+                        }.getOrNull()
+                    }
+                )
             })
         }
         return NetworkInterfaceListIterator(items)
@@ -541,7 +655,9 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
     override fun closeNeighborMonitor(listener: NeighborUpdateListener) {}
 
+    @Volatile private var myTunName: String? = null
     override fun registerMyInterface(name: String) {
+        myTunName = name
         Log.d("cnm13", "tun interface: $name")
     }
 

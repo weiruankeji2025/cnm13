@@ -18,6 +18,8 @@ text = manifest.read_text()
 permissions = [
     "android.permission.INTERNET",
     "android.permission.ACCESS_NETWORK_STATE",
+    # API 28-30 requestNetwork 需要，否则默认网络监听抛 SecurityException
+    "android.permission.CHANGE_NETWORK_STATE",
     "android.permission.FOREGROUND_SERVICE",
     # Android 14+：specialUse 类型必须配此权限，否则 startForeground
     # 抛 SecurityException/MissingForegroundServiceTypeException 闪退

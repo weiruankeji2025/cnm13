@@ -1,5 +1,21 @@
 # 更新日志
 
+## v1.1.3（2027-01-01）安卓全链路审查修复（guo 补丁）
+
+- guo 真机复测 v1.1.2 仍假连接（自检 reset）+ 第二次连接
+  Cannot bind。guo 全链路审查（连接/断开/重连/切节点/
+  切模式/探活/流量/前台服务/权限）新修 27 项 + 上一轮：
+  protect 失败不抛错穿透 dial、排除自身防回环、getInterfaces
+  官方化、stopSelf(startId) 防重连竞态、失败清理半截状态、
+  状态机+generation、serviceStop/onRevoke/onDestroy 对齐 SFA、
+  补 CHANGE_NETWORK_STATE、配置走文件传路径；AnyTLS/TUIC/
+  Hy2 强制 TLS、坏节点隔离、空策略组 fail-closed、DNS hijack
+  排序、传输别名规范化、sing-box/Clash 解析补字段；Dart 串行
+  队列、连接必须确认 running、切节点真重连、切模式回滚、
+  探活超时与自动重连上限、流量看门狗。
+- 未真机/编译验证（补丁作者声明），CI 即第一道编译验证，
+  残留项见发布说明，招募 guo 复测。
+
 ## v1.1.2（2027-01-01）安卓假连接修复：TUN 转发链对齐 SFA
 
 - guo 真机实测 v1.1.1 安卓：绕过大陆已连接（规则集内置

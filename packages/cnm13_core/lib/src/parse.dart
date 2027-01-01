@@ -155,13 +155,14 @@ ProxyNode _uriNode(String s, Protocol proto, String? group) {
       proto == Protocol.trojan ||
       proto == Protocol.hysteria2 ||
       proto == Protocol.tuic ||
+      proto == Protocol.anytls ||
       s.startsWith('https://');
   return ProxyNode(
     id: _newId(),
     name: name,
     protocol: proto,
     server: u.host,
-    port: u.hasPort ? u.port : (isTls ? 443 : 80),
+    port: u.hasPort ? u.port : (proto == Protocol.socks ? 1080 : (isTls ? 443 : 80)),
     // vless/tuic 的 uuid；socks/http 的用户名也存 uuid 字段
     // （config_gen 读 n.uuid 作 username，此前解析丢弃用户名，
     // 带账号的 socks/http 节点连不上）。
@@ -182,9 +183,9 @@ ProxyNode _uriNode(String s, Protocol proto, String? group) {
     host: q['host'],
     tls: isTls,
     sni: q['sni'] ?? q['peer'] ?? q['host'],
-    insecure: q['allowInsecure'] == '1' ||
-        q['insecure'] == '1' ||
-        q['allow_insecure'] == '1',
+    insecure: const {'1', 'true'}.contains(q['allowInsecure']) ||
+        const {'1', 'true'}.contains(q['insecure']) ||
+        const {'1', 'true'}.contains(q['allow_insecure']),
     alpn: q['alpn'],
     fingerprint: q['fp'],
     publicKey: q['pbk'],
@@ -339,7 +340,10 @@ List<ProxyNode> parseSingBoxOutbounds(List outbounds, {String? group}) {
     };
     if (proto == null || m['server'] == null) continue;
     final tls = m['tls'] as Map?;
+    final reality = tls?['reality'] as Map?;
+    final utls = tls?['utls'] as Map?;
     final transport = m['transport'] as Map?;
+    final headers = transport?['headers'] as Map?;
     result.add(ProxyNode(
       id: _newId(),
       name: (m['tag'] as String?) ?? '${m['server']}:${m['server_port']}',
@@ -351,10 +355,20 @@ List<ProxyNode> parseSingBoxOutbounds(List outbounds, {String? group}) {
       method: m['method'] as String?,
       flow: m['flow'] as String?,
       network: transport?['type'] as String?,
-      path: transport?['path'] as String?,
+      path: (transport?['path'] ?? transport?['service_name']) as String?,
+      host: (headers?['Host'] ?? transport?['host'])?.toString(),
       tls: tls?['enabled'] == true,
       sni: tls?['server_name'] as String?,
       insecure: tls?['insecure'] == true,
+      alpn: tls?['alpn'] is List ? (tls!['alpn'] as List).join(',') : null,
+      fingerprint: utls?['fingerprint'] as String?,
+      publicKey: reality?['public_key'] as String?,
+      shortId: reality?['short_id'] as String?,
+      obfs: (m['obfs'] as Map?)?['type'] as String?,
+      obfsPassword: (m['obfs'] as Map?)?['password'] as String?,
+      congestion: m['congestion_control'] as String?,
+      alterId: (m['alter_id'] as num?)?.toInt(),
+      security: m['security'] as String?,
       privateKey: m['private_key'] as String?,
       peerPublicKey: m['peer_public_key'] as String?,
       localAddress: (m['local_address'] as List?)?.firstOrNull?.toString(),
@@ -386,6 +400,7 @@ List<ProxyNode> parseClashYaml(String text, {String? group}) {
     };
     if (proto == null) continue;
     final wsOpts = p['ws-opts'] as YamlMap?;
+    final grpcOpts = p['grpc-opts'] as YamlMap?;
     final reality = p['reality-opts'] as YamlMap?;
     result.add(ProxyNode(
       id: _newId(),
@@ -393,21 +408,28 @@ List<ProxyNode> parseClashYaml(String text, {String? group}) {
       protocol: proto,
       server: '${p['server']}',
       port: int.parse('${p['port']}'),
-      uuid: p['uuid']?.toString(),
+      uuid: p['uuid']?.toString() ?? p['username']?.toString(),
       password: p['password']?.toString(),
       method: p['cipher']?.toString(),
       flow: p['flow']?.toString(),
       network: p['network']?.toString() ?? 'tcp',
-      path: wsOpts?['path']?.toString(),
+      path: wsOpts?['path']?.toString() ??
+          grpcOpts?['grpc-service-name']?.toString(),
       host: (wsOpts?['headers'] as YamlMap?)?['Host']?.toString(),
       tls: p['tls'] == true ||
           proto == Protocol.trojan ||
-          proto == Protocol.hysteria2,
+          proto == Protocol.hysteria2 ||
+          proto == Protocol.tuic ||
+          proto == Protocol.anytls,
       sni: (p['sni'] ?? p['servername'])?.toString(),
       insecure: p['skip-cert-verify'] == true,
       fingerprint: p['client-fingerprint']?.toString(),
       publicKey: reality?['public-key']?.toString(),
       shortId: reality?['short-id']?.toString(),
+      alpn: p['alpn'] is YamlList
+          ? (p['alpn'] as YamlList).join(',')
+          : p['alpn']?.toString(),
+      congestion: p['congestion-controller']?.toString(),
       obfs: p['obfs']?.toString(),
       obfsPassword: p['obfs-password']?.toString(),
       privateKey: p['private-key']?.toString(),

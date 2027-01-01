@@ -136,6 +136,7 @@ class _HomePageState extends State<HomePage> {
   bool _trafficInFlight = false;
   final core.HealthTracker _health = core.HealthTracker();
   bool _probeInFlight = false;
+  int _autoReconnectAttempts = 0;
   late final CoreBridge _bridge = widget.bridge ?? RealCoreBridge();
 
   /// Windows 托盘/全局热键（v0.6.0）；非 Windows 或初始化失败为 null/
@@ -325,6 +326,8 @@ class _HomePageState extends State<HomePage> {
 
   /// 切换代理模式（主页胶囊与托盘菜单共用同一路径）。
   Future<void> _setMode(ProxyMode mode) async {
+    if (_busy) return;
+    setState(() => _busy = true);
     try {
       await _bridge.setProxyMode(mode);
       if (mounted) setState(() => _mode = mode);
@@ -334,6 +337,8 @@ class _HomePageState extends State<HomePage> {
     } catch (e) {
       if (mounted) _showError(e);
       _syncTray(); // 失败时把托盘菜单打勾同步回真实模式
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -399,7 +404,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _checkUpdate({bool silent = false}) async {
-    final result = await _bridge.checkUpdate('1.1.2');
+    final result = await _bridge.checkUpdate('1.1.3');
     if (!mounted) return;
     if (result == null) {
       if (!silent) _showMessage('已是最新版（或检查更新失败，网络不通时稍后再试）');
@@ -472,11 +477,17 @@ class _HomePageState extends State<HomePage> {
   }
 
   /// 选中节点同步到状态（手动组选中与全局选中保持一致）并保存。
-  void _selectNode(int index) {
+  void _selectNode(int index, {bool reconnect = true}) {
     if (index < 0 || index >= _nodes.length) return;
+    final changed = index != _selectedNodeIndex;
     setState(() => _selectedNodeIndex = index);
     _syncSelectionToState();
     _persist();
+    // 已连接时切节点必须真重连，旧版只改 UI 标签、核心仍是旧
+    // 节点（全链路审查）。调用方随后自行 _applyChange 时传 false。
+    if (reconnect && changed && _connected) {
+      unawaited(_applyChange('已切换到 ${_nodes[index].name}'));
+    }
   }
 
   void _syncSelectionToState() {
@@ -568,11 +579,11 @@ class _HomePageState extends State<HomePage> {
       _showMessage('已保存，但未生效：$invalid');
       return;
     }
-    if (_busy) {
-      _showMessage('$message（处理中，未重连，下次连接生效）');
-      return;
-    }
-    setState(() => _busy = true);
+    // 调用方可能已持有 _busy（刷新订阅/编辑节点/自动选择），
+    // 旧版在此直接放弃重连、核心继续用旧配置。bridge 已串行化，
+    // 这里照常重连，只管理自己获取的 busy 标记。
+    final acquiredBusy = !_busy;
+    if (acquiredBusy) setState(() => _busy = true);
     try {
       await _bridge.connect(_selectedNode, request: _buildRequest());
       if (mounted) _showMessage('$message，已重连生效');
@@ -582,7 +593,7 @@ class _HomePageState extends State<HomePage> {
       setState(() => _connected = false);
       _showError(e);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (acquiredBusy && mounted) setState(() => _busy = false);
       _syncTimer();
     }
   }
@@ -635,12 +646,20 @@ class _HomePageState extends State<HomePage> {
           ms: ms, allowReconnect: _tray?.windowVisible ?? true);
       setState(() {});
       if (shouldReconnect) {
+        if (_autoReconnectAttempts >= 3) {
+          _showMessage('⚠ 探活连续失败且自动重连已达上限，请手动切节点/重连');
+          return;
+        }
+        _autoReconnectAttempts++;
         _showMessage('⚠ 假连接：探活连续失败，自动重连核心…');
-        await _bridge.disconnect();
+        try {
+          await _bridge.disconnect();
+        } catch (_) {}
         if (!mounted) return;
         try {
           await _bridge.connect(_selectedNode, request: _buildRequest());
           _health.reset();
+          if (_bridge.selfTestOk == true) _autoReconnectAttempts = 0;
           if (mounted) {
             setState(() => _connected = true);
             _showMessage(_bridge.selfTestOk == false
@@ -956,7 +975,7 @@ class _HomePageState extends State<HomePage> {
                         ),
                       ),
                       Text(
-                        'v1.1.2',
+                        'v1.1.3',
                         style: TextStyle(
                             fontSize: 11, color: scheme.onSurfaceVariant),
                       ),
@@ -3375,7 +3394,7 @@ class _HomePageState extends State<HomePage> {
       }
       final idx = _nodes.indexWhere((n) => n.coreNode?.id == fastest.id);
       _state.activeGroupId = auto.id;
-      if (idx >= 0) _selectNode(idx);
+      if (idx >= 0) _selectNode(idx, reconnect: false);
       await _applyChange(
           '自动选择：最快 ${_state.displayName(fastest)} ${fastest.latencyMs} ms');
     } catch (e) {
@@ -4115,7 +4134,7 @@ class _HomePageState extends State<HomePage> {
               }),
               ListTile(
                 title: const Text('立即检查更新'),
-                subtitle: const Text('当前 v1.1.2'),
+                subtitle: const Text('当前 v1.1.3'),
                 trailing: const Icon(Icons.system_update_outlined),
                 onTap: () => _checkUpdate(),
               ),
@@ -4233,7 +4252,7 @@ class _HomePageState extends State<HomePage> {
               ),
               const SizedBox(height: 8),
               Text(
-                'cnm13 v1.1.2 · 威软科技多核心代理客户端\n'
+                'cnm13 v1.1.3 · 威软科技多核心代理客户端\n'
                 '核心 sing-box（GPL-3.0）+ Xray-core（MPL-2.0，Windows）\n'
                 '不内置节点、不卖节点，请自备订阅或节点链接。',
                 style: TextStyle(

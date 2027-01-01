@@ -69,20 +69,28 @@ class MainActivity : FlutterActivity() {
                         }
                         "filesDir" -> result.success(filesDir.absolutePath)
                         "stop" -> {
-                            runCatching {
-                                startService(
-                                    Intent(this, Cnm13VpnService::class.java)
-                                        .setAction(Cnm13VpnService.ACTION_STOP)
-                                )
-                            }.onFailure {
-                                Log.e("cnm13", "stop service failed", it)
+                            // 未运行时不凭空创建服务；启动失败必须回
+                            // error，不再吞掉假装已断开（后台限制）。
+                            if (Cnm13VpnService.state == "stopped") {
+                                result.success(null)
+                            } else {
+                                try {
+                                    startService(
+                                        Intent(this, Cnm13VpnService::class.java)
+                                            .setAction(Cnm13VpnService.ACTION_STOP)
+                                    )
+                                    result.success(null)
+                                } catch (t: Throwable) {
+                                    result.error("STOP_FAILED", "停止 VPN 失败：${t.message}", null)
+                                }
                             }
-                            result.success(null)
                         }
                         "status" -> result.success(
                             mapOf(
                                 "running" to Cnm13VpnService.running,
-                                "error" to Cnm13VpnService.lastError
+                                "error" to Cnm13VpnService.lastError,
+                                "state" to Cnm13VpnService.state,
+                                "generation" to Cnm13VpnService.generation
                             )
                         )
                         else -> result.notImplemented()
@@ -118,9 +126,13 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun startVpnService(config: String, node: String) {
+        // 配置写文件传路径：节点多的订阅 JSON 走 Intent extra
+        // 可超 Binder ~1MB 上限抛 TransactionTooLargeException。
+        val configFile = java.io.File(filesDir, "cnm13-config.json")
+        configFile.writeText(config)
         val intent = Intent(this, Cnm13VpnService::class.java)
             .setAction(Cnm13VpnService.ACTION_START)
-            .putExtra(Cnm13VpnService.EXTRA_CONFIG, config)
+            .putExtra(Cnm13VpnService.EXTRA_CONFIG_PATH, configFile.absolutePath)
             .putExtra(Cnm13VpnService.EXTRA_NODE, node)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             startForegroundService(intent)

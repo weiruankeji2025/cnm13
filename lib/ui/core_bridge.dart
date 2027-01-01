@@ -521,8 +521,21 @@ class RealCoreBridge implements CoreBridge {
     }
   }
 
+  // 连接操作串行队列：并发 connect/disconnect/切模式/切 TUN
+  // 排队执行，杜绝双核心进程/孤儿连接/状态翻转（全链路审查）。
+  Future<void> _opQueue = Future.value();
+  Future<T> _serialized<T>(Future<T> Function() op) {
+    final result = _opQueue.then((_) => op());
+    _opQueue = result.then((_) {}, onError: (_) {});
+    return result;
+  }
+
   @override
-  Future<void> connect(NodeItem node, {ConnectRequest? request}) async {
+  Future<void> connect(NodeItem node, {ConnectRequest? request}) =>
+      _serialized(() => _connectLocked(node, request: request));
+
+  Future<void> _connectLocked(NodeItem node,
+      {ConnectRequest? request}) async {
     if (node.coreNode == null) {
       throw CoreException('没有可连接的节点，请先导入订阅或添加节点。');
     }
@@ -555,6 +568,11 @@ class RealCoreBridge implements CoreBridge {
           inbound.remove('interface_name');
           inbound.remove('strict_route');
           inbound.remove('stack');
+          // 安卓 TUN MTU 用 1500（桌面配置 9000 是 wintun 巨帧）：
+          // 蜂窝/WiFi 底层 MTU 多为 1500 以下，9000 的 TUN 包在
+          // system stack 下靠分片，部分 OEM/运营商网络分片黑洞，
+          // 表现为已连接但转发不通/大包全丢。
+          inbound['mtu'] = 1500;
         }
       }
       try {
@@ -573,20 +591,31 @@ class RealCoreBridge implements CoreBridge {
       }
       // 回读原生状态：核心在后台线程启动失败时把真实错误报给用户，
       // 不假装已连接（失败原因在 VpnService.lastError）。
-      for (var i = 0; i < 15; i++) {
+      var confirmedRunning = false;
+      for (var i = 0; i < 25; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 400));
         Map<dynamic, dynamic>? status;
         try {
           status = await _channel.invokeMapMethod<dynamic, dynamic>('status');
         } catch (_) {
-          break;
+          continue;
         }
-        if (status == null) break;
+        if (status == null) continue;
         final error = status['error'] as String?;
         if (error != null && error.isNotEmpty) {
           throw CoreException('移动核心启动失败：$error');
         }
-        if (status['running'] == true) break;
+        if (status['running'] == true) {
+          confirmedRunning = true;
+          break;
+        }
+      }
+      if (!confirmedRunning) {
+        // 状态没确认绝不报已连接（假连接根源之一）：先停原生再报错。
+        try {
+          await _channel.invokeMethod('stop');
+        } catch (_) {}
+        throw CoreException('移动核心启动超时（10 秒未确认运行），已自动停止，请重试或换节点。');
       }
       _current = node;
       _currentRequest = request;
@@ -596,12 +625,13 @@ class RealCoreBridge implements CoreBridge {
       await Future<void>.delayed(const Duration(milliseconds: 800));
       final (ok, detail) = await _selfTest();
       _selfTestOk = ok;
-      if (ok) {
-        _connectionStatus = '自检通过：经代理访问外网正常（$detail）';
-      } else {
-        _connectionStatus =
-            '⚠ 自检未通过（$detail）：已连接但转发可能不通，换个节点或检查节点信息';
-      }
+      final degradeNote = (!rulesOk &&
+              (_mode == ProxyMode.bypassMainland || _mode == ProxyMode.rule))
+          ? '规则集缺失已降级全局；'
+          : '';
+      _connectionStatus = ok
+          ? '${degradeNote}自检通过：经代理访问外网正常（$detail）'
+          : '$degradeNote⚠ 自检未通过（$detail）：已连接但转发可能不通，换个节点或检查节点信息';
       return;
     }
     if (!_isDesktop) {
@@ -790,9 +820,9 @@ class RealCoreBridge implements CoreBridge {
       try {
         final req = await _proxyClient
             .getUrl(Uri.parse(target))
-            .timeout(const Duration(seconds: 8));
-        final resp = await req.close().timeout(const Duration(seconds: 8));
-        await resp.drain<void>();
+            .timeout(const Duration(seconds: 5));
+        final resp = await req.close().timeout(const Duration(seconds: 5));
+        await resp.drain<void>().timeout(const Duration(seconds: 3));
         sw.stop();
         if (resp.statusCode >= 200 && resp.statusCode < 400) {
           return (true, '${sw.elapsedMilliseconds}ms');
@@ -840,7 +870,9 @@ class RealCoreBridge implements CoreBridge {
   }
 
   @override
-  Future<void> disconnect() async {
+  Future<void> disconnect() => _serialized(_disconnectLocked);
+
+  Future<void> _disconnectLocked() async {
     _resetTraffic();
     _clashClientInstance?.close(force: true);
     _clashClientInstance = null;
@@ -857,6 +889,30 @@ class RealCoreBridge implements CoreBridge {
     if (Platform.isAndroid || Platform.isIOS) {
       try {
         await _channel.invokeMethod('stop');
+        var stopped = false;
+        // 等原生真正停完再返回：stop 是异步投递到 VpnService 的
+        // executor，立刻重连会与 stop 竞态，establish 报
+        // "Cannot bind Cnm13VpnService"（v1.1.2 真机）。轮询
+        // status 到 running=false 再多等 300ms 让系统解绑完成。
+        for (var i = 0; i < 25; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+          Map<dynamic, dynamic>? status;
+          try {
+            status =
+                await _channel.invokeMapMethod<dynamic, dynamic>('status');
+          } catch (_) {
+            break;
+          }
+          if (status != null && status['running'] != true &&
+              status['state'] == 'stopped') {
+            stopped = true;
+            break;
+          }
+        }
+        if (!stopped) {
+          throw CoreException('移动核心停止超时，VPN 可能仍在运行，请稍后再试。');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 300));
       } on PlatformException catch (e) {
         throw CoreException('移动核心停止失败：${e.message ?? e.code}');
       } on MissingPluginException {
@@ -893,18 +949,36 @@ class RealCoreBridge implements CoreBridge {
     final node = _current;
     final request = _currentRequest;
     if (node == null) return;
-    await disconnect();
-    await connect(node, request: request);
+    await _disconnectLocked();
+    await _connectLocked(node, request: request);
   }
 
   @override
-  Future<void> setProxyMode(ProxyMode mode) async {
-    _mode = mode;
-    await _restartIfConnected();
-  }
+  Future<void> setProxyMode(ProxyMode mode) =>
+      _serialized(() async {
+        final prevMode = _mode;
+        final prevNode = _current;
+        final prevRequest = _currentRequest;
+        _mode = mode;
+        try {
+          await _restartIfConnected();
+        } catch (e) {
+          // 切模式失败回滚旧模式并尝试恢复旧连接，不留三方分叉。
+          _mode = prevMode;
+          if (prevNode != null && _current == null) {
+            try {
+              await _connectLocked(prevNode, request: prevRequest);
+            } catch (_) {}
+          }
+          rethrow;
+        }
+      });
 
   @override
-  Future<void> setTunEnabled(bool enabled) async {
+  Future<void> setTunEnabled(bool enabled) =>
+      _serialized(() => _setTunLocked(enabled));
+
+  Future<void> _setTunLocked(bool enabled) async {
     final prevTun = _tun;
     final rollbackNode = _current;
     final rollbackRequest = _currentRequest;
@@ -919,11 +993,11 @@ class RealCoreBridge implements CoreBridge {
       _tun = prevTun;
       if (wasConnected) {
         try {
-          await disconnect();
-          await connect(rollbackNode, request: rollbackRequest);
+          await _disconnectLocked();
+          await _connectLocked(rollbackNode, request: rollbackRequest);
         } catch (_) {
           try {
-            await disconnect();
+            await _disconnectLocked();
           } catch (_) {}
         }
       }
@@ -1045,7 +1119,9 @@ class RealCoreBridge implements CoreBridge {
     }
     // Android 与桌面统一走核心 Clash API（127.0.0.1:9090）。
     unawaited(_ensureTrafficStream());
-    if (_trafficLastLineAt != null) {
+    if (_trafficLastLineAt != null &&
+        DateTime.now().difference(_trafficLastLineAt!) <
+            const Duration(seconds: 5)) {
       return TrafficStats(
         upTotal: _trafficUpTotal,
         downTotal: _trafficDownTotal,
@@ -1380,7 +1456,10 @@ class RealCoreBridge implements CoreBridge {
 
   @override
   Future<void> clearRuleCache() async {
-    final cache = File('${_configDir().path}${Platform.pathSeparator}cache.db');
+    final path = Platform.isAndroid && _androidFilesDir != null
+        ? '$_androidFilesDir/cache.db'
+        : '${_configDir().path}${Platform.pathSeparator}cache.db';
+    final cache = File(path);
     if (await cache.exists()) await cache.delete();
   }
 }

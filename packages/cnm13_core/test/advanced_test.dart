@@ -75,11 +75,11 @@ void main() {
           [nodes[0].tag, nodes[2].tag]);
     });
 
-    test('无节点时组候选回退 direct，配置仍可生成', () {
-      final c = generateSingBoxConfig(const [], null, ProxyMode.global,
-          groups: defaultStrategyGroups(), activeGroupId: 'auto');
-      expect(outboundByTag(c, 'group-auto')['outbounds'], ['direct']);
-      expect(outboundByTag(c, 'group-manual')['default'], 'direct');
+    test('无节点时 fail-closed 报错，不静默直连泄漏', () {
+      expect(
+          () => generateSingBoxConfig(const [], null, ProxyMode.global,
+              groups: defaultStrategyGroups(), activeGroupId: 'auto'),
+          throwsArgumentError);
     });
 
     test('pickFastest 按真实延迟选最快，未测返回 null', () {

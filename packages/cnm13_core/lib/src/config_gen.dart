@@ -109,6 +109,21 @@ Map<String, dynamic> generateSingBoxConfig(
     }
   }
   final chainOn = chain != null && chain.enabled;
+  // 坏节点隔离：未选中的不支持传输（mKCP/XHTTP/未知）节点不生成
+  // outbound，一个坏节点不再拖垮整份配置（订阅混有 XHTTP 时
+  // 连普通节点也失败，全链路审查）。选中/链式用到的仍明确报错。
+  const unsupportedNetworks = {'kcp', 'xhttp', 'splithttp'};
+  bool isUnsupported(ProxyNode n) =>
+      unsupportedNetworks.contains((n.network ?? '').toLowerCase());
+  final requiredIds = <String>{
+    if (selectedId != null) selectedId,
+    if (chainOn) chain.entryNodeId!,
+    if (chainOn) chain.exitNodeId!,
+  };
+  final usableNodes = [
+    for (final n in nodes)
+      if (!isUnsupported(n) || requiredIds.contains(n.id)) n,
+  ];
   // 规则集不可用时绕过大陆/规则降级全局：不引用 rule_set，
   // 否则核心初始化 rule-set 失败整机起不来。
   final effectiveMode = (!options.ruleSetsEnabled &&
@@ -117,7 +132,7 @@ Map<String, dynamic> generateSingBoxConfig(
       : mode;
 
   final groupOutbounds = [
-    for (final g in groups) _groupOutbound(g, nodes, selectedId),
+    for (final g in groups) _groupOutbound(g, usableNodes, selectedId),
   ];
 
   // 顶层 proxy selector 的候选与默认：
@@ -128,7 +143,7 @@ Map<String, dynamic> generateSingBoxConfig(
     proxyCandidates = [
       'chain',
       ...groups.map((g) => g.tag),
-      if (groups.isEmpty) ...nodes.map((n) => n.tag),
+      if (groups.isEmpty) ...usableNodes.map((n) => n.tag),
     ];
     proxyDefault = 'chain';
   } else if (groups.isNotEmpty) {
@@ -138,10 +153,12 @@ Map<String, dynamic> generateSingBoxConfig(
         groups.first;
     proxyDefault = active.tag;
   } else {
-    proxyCandidates =
-        nodes.isEmpty ? ['direct'] : nodes.map((n) => n.tag).toList();
-    proxyDefault = (selectedId != null && nodes.any((n) => n.id == selectedId))
-        ? nodes.firstWhere((n) => n.id == selectedId).tag
+    if (usableNodes.isEmpty) {
+      throw ArgumentError('没有可连接的节点，请先导入订阅或添加节点。');
+    }
+    proxyCandidates = usableNodes.map((n) => n.tag).toList();
+    proxyDefault = (selectedId != null && usableNodes.any((n) => n.id == selectedId))
+        ? usableNodes.firstWhere((n) => n.id == selectedId).tag
         : null;
   }
 
@@ -162,13 +179,13 @@ Map<String, dynamic> generateSingBoxConfig(
     },
     {'type': 'block', 'tag': 'block'},
     ...groupOutbounds,
-    if (chainOn) _chainOutbound(chain, nodes, options),
-    ...nodes
+    if (chainOn) _chainOutbound(chain, usableNodes, options),
+    ...usableNodes
         .where((n) => n.protocol != Protocol.wireguard)
         .map((n) => _outbound(n, options)),
   ];
   // sing-box 1.11+ WireGuard 是 endpoint 而非 outbound。
-  final endpoints = nodes
+  final endpoints = usableNodes
       .where((n) => n.protocol == Protocol.wireguard)
       .map(_wireGuardEndpoint)
       .toList();
@@ -184,12 +201,11 @@ Map<String, dynamic> generateSingBoxConfig(
         'action': 'sniff',
         'sniffer': ['tls', 'http', 'quic']
       },
-    if (!options.udpEnabled) {'network': 'udp', 'outbound': 'block'},
-    // TUN 下劫持全部 53 端口 DNS 进核心解析器（sing-box 官方
-    // hijack-dns action）：系统 DNS 没被改指向时查询也会进 TUN，
-    // 不劫持就会以 UDP 打到代理 outbound 被丢、整机解析全挂
-    // （成熟 TUN 客户端标配，见 sing-box route rule 文档）。
+    // TUN 下劫持全部 53 端口 DNS 进核心解析器。必须排在 UDP
+    // block 之前：关 UDP 时 UDP/53 先被 block 则系统 DNS 全挂
+    // （全链路审查发现）。
     if (options.tun) {'port': 53, 'action': 'hijack-dns'},
+    if (!options.udpEnabled) {'network': 'udp', 'outbound': 'block'},
     // 用户自定义规则排在内置规则之前，优先命中。
     for (final rule in customRules.where((r) => r.enabled)) rule.toRouteRule(),
     // 阻断 QUIC（UDP/443）强制浏览器回退 TCP 走代理：系统代理是
@@ -197,9 +213,9 @@ Map<String, dynamic> generateSingBoxConfig(
     // 长时间空白加载（google.com 打不开典型症状），成熟客户端
     // （Clash 系）普遍默认 block quic。直连模式不拦。排在自定义
     // 规则之后：用户显式指定的域名/IP 分流优先于通用 QUIC 阻断。
+    {'ip_is_private': true, 'outbound': 'direct'},
     if (options.udpEnabled && effectiveMode != ProxyMode.direct)
       {'network': 'udp', 'port': 443, 'outbound': 'block'},
-    {'ip_is_private': true, 'outbound': 'direct'},
   ];
   String finalOut;
   switch (effectiveMode) {
@@ -417,10 +433,12 @@ Map<String, dynamic> _outbound(ProxyNode n, ConfigOptions options) {
       base['password'] = n.password;
     case Protocol.trojan:
     case Protocol.anytls:
+      base['password'] = n.password;
     case Protocol.hysteria2:
       base['password'] = n.password;
-      if (n.obfs != null) {
-        base['obfs'] = {'type': n.obfs, 'password': n.obfsPassword};
+      // obfs 只有 Hy2 有此字段；Trojan/AnyTLS 写了核心整份拒绝。
+      if (n.obfs != null && n.obfs!.isNotEmpty) {
+        base['obfs'] = {'type': n.obfs, 'password': n.obfsPassword ?? ''};
       }
     case Protocol.tuic:
       base['uuid'] = n.uuid;
@@ -441,19 +459,28 @@ Map<String, dynamic> _outbound(ProxyNode n, ConfigOptions options) {
         base['password'] = n.password;
       }
   }
-  if (n.tls) {
+  // AnyTLS/TUIC/Hysteria2 的 TLS 是协议必填，解析层漏标也要兜底，
+  // 否则无 tls 块整份配置启动失败（全链路审查）。
+  final forceTls = n.protocol == Protocol.anytls ||
+      n.protocol == Protocol.tuic ||
+      n.protocol == Protocol.hysteria2;
+  final isQuic = n.protocol == Protocol.tuic ||
+      n.protocol == Protocol.hysteria2;
+  if (n.tls || forceTls) {
     base['tls'] = {
       'enabled': true,
-      if (n.sni != null) 'server_name': n.sni,
+      if (n.sni != null && n.sni!.isNotEmpty) 'server_name': n.sni,
       'insecure': n.insecure,
-      if (n.alpn != null) 'alpn': n.alpn!.split(','),
-      // Reality 必须带 uTLS，否则核心拒绝启动整份配置
-      // （1.14.12 check 实测 FATAL: uTLS is required by reality client）；
-      // 节点没给 fp 时默认 chrome 指纹兜底。
-      if (n.fingerprint != null || n.publicKey != null)
+      if (n.alpn != null && n.alpn!.isNotEmpty)
+        'alpn': n.alpn!.split(',').where((e) => e.isNotEmpty).toList(),
+      // Reality 必须带 uTLS；uTLS/fragment 只适用于 TCP TLS，
+      // 套到 QUIC（Hy2/TUIC）是无效/致命字段，一律剥离。
+      if (!isQuic && (n.fingerprint != null || n.publicKey != null))
         'utls': {'enabled': true, 'fingerprint': n.fingerprint ?? 'chrome'},
-      if (options.tlsFragment) 'fragment': true,
-      if (options.tlsFragment) 'fragment_fallback_delay': '500ms',
+      if (options.tlsFragment && !isQuic && n.publicKey == null)
+        'fragment': true,
+      if (options.tlsFragment && !isQuic && n.publicKey == null)
+        'fragment_fallback_delay': '500ms',
       if (n.publicKey != null)
         'reality': {
           'enabled': true,
@@ -466,7 +493,14 @@ Map<String, dynamic> _outbound(ProxyNode n, ConfigOptions options) {
   // ws/grpc 直通；h2/http -> sing-box http transport；
   // quic -> quic transport；kcp sing-box 不支持，明确报错
   // 而不是生成一份连不上的配置装成功。
-  switch (n.network) {
+  final network = switch ((n.network ?? '').toLowerCase()) {
+    'websocket' => 'ws',
+    'gun' => 'grpc',
+    'http2' => 'h2',
+    'raw' => 'tcp',
+    final v => v,
+  };
+  switch (network) {
     case 'ws':
       base['transport'] = {
         'type': 'ws',
@@ -535,7 +569,7 @@ Map<String, dynamic> _outbound(ProxyNode n, ConfigOptions options) {
     Protocol.shadowsocks,
     Protocol.trojan,
   };
-  final bareTcp = n.network == null || n.network == '' || n.network == 'tcp';
+  final bareTcp = network == '' || network == 'tcp';
   if (options.multiplex &&
       muxProtocols.contains(n.protocol) &&
       bareTcp &&
@@ -573,8 +607,12 @@ Map<String, dynamic> _wireGuardEndpoint(ProxyNode n) => {
 Map<String, dynamic> _groupOutbound(
     StrategyGroup group, List<ProxyNode> nodes, String? selectedId) {
   final members = group.members(nodes);
-  final tags =
-      members.isEmpty ? ['direct'] : members.map((n) => n.tag).toList();
+  // 组内无可用节点时 fail-closed 报错，绝不回退 direct 静默泄漏
+  // （UI 还显示代理模式、流量却直连，全链路审查）。
+  if (members.isEmpty) {
+    throw ArgumentError('策略组「${group.name}」没有可用节点，请先导入/修复节点再连接。');
+  }
+  final tags = members.map((n) => n.tag).toList();
   if (group.kind == StrategyKind.auto) {
     return {
       'type': 'urltest',
