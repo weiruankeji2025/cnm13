@@ -536,8 +536,8 @@ Map<String, dynamic> _outbound(ProxyNode n, ConfigOptions options) {
       throw ArgumentError(
           '节点「${n.name}」使用 XHTTP 传输，这是 Xray 专有协议，sing-box 核心不支持，请在设置里切换到 Xray 核心（Windows）再连接。');
     case 'tcp':
-    case null:
     case '':
+      // network 已 ?? '' 归一为非空 String，null 走 '' 分支。
       // vmess type=http 是 TCP HTTP 伪装头，sing-box 无对应字段；
       // 多数服务端不校验伪装头，按裸 TCP 连（自检会验证真通不通）。
       break;
