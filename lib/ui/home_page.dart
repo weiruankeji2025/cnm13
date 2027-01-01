@@ -3798,6 +3798,12 @@ class _HomePageState extends State<HomePage> {
     }
 
     return _pageShell(context, '设置', [
+      // 账号登录排设置第一项（用户 2027-01-01 拍板，随 v1.1.1）。
+      AccountSyncCard(
+        controller: _accountSync,
+        onOpenProfile: () => setState(() => _section = _Section.profile),
+      ),
+      const SizedBox(height: 12),
       Card(
         child: Padding(
           padding: const EdgeInsets.all(16),
@@ -4196,11 +4202,6 @@ class _HomePageState extends State<HomePage> {
               ),
           ],
         ),
-      ),
-      const SizedBox(height: 12),
-      AccountSyncCard(
-        controller: _accountSync,
-        onOpenProfile: () => setState(() => _section = _Section.profile),
       ),
       const SizedBox(height: 12),
       Card(
