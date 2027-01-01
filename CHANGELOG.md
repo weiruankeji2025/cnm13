@@ -1,5 +1,34 @@
 # 更新日志
 
+## v1.1.0（2027-01-01）M 混搭版 UI + 安卓闪退修复
+
+- 安卓点连接闪退修复：AndroidManifest 前台服务声明了
+  foregroundServiceType=specialUse 却缺
+  FOREGROUND_SERVICE_SPECIAL_USE 权限，且 startForeground 未带
+  类型、未兜底，Android 14+ 点连接抛 SecurityException/
+  MissingForegroundServiceTypeException 直接崩进程。对照
+  sing-box 官方安卓客户端（SFA）与 Google ToyVpn 声明补齐
+  权限+类型（SDK>=34 带 FOREGROUND_SERVICE_TYPE_SPECIAL_USE），
+  subtype 改 vpn；VpnService/MainActivity 全路径 try/catch，
+  失败回 Dart 显示可读错误不闪退；通知运行时权限连接时申请；
+  libbox 回调未接入项改安全默认不抛异常；安卓配置去掉桌面
+  TUN 字段 interface_name/strict_route，cache.db 落 filesDir；
+  启动后回读原生状态，核心失败如实报错不假连接。待真机复测。
+- M 混搭版 UI（用户批准 guo 选的版式）：桌面侧栏（logo+版本+
+  导航药丸+系统代理开关卡）、深色状态大卡（当前代理组/真实
+  上下行速率/流量曲线/模式钮/断开钮/TUN）、节点卡网格
+  （协议·订阅/延迟弧环/使用中绿标/选中蓝边框）；安卓深蓝
+  星空大圆钮主页（状态弧环动画/常用节点卡）；节点页分组
+  列表（圆形首字头像/延迟彩色/选中打勾）；鸿蒙同步同版式
+  （未 DevEco 编译验证）。
+- 主题：M 版式为全主题共用视觉语言，A=M 混搭·浅色、
+  B=M 混搭·深色、跟随系统=M 深/浅，C/D 保留配色共用版式；
+  不新增主题枚举，旧设置与账号同步兼容。示意数据不写死，
+  全部接真实节点/延迟/速率，无数据显真实空状态。
+- CI：安卓 job 恢复 test 目录并跑 flutter analyze + flutter
+  test，manifest 增 specialUse 权限断言防回归。
+- 未真机验证：安卓连接/闪退修复、M 版三端真机效果、鸿蒙编译。
+
 ## v1.0.3（2026-12-30）专有图标
 - Windows exe/快捷方式/安卓桌面图标换红色 C 形标志（此前 flutter create 默认图标未覆盖）
 

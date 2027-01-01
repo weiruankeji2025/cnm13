@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:io' show Platform, exit;
 import 'dart:ui' show AppExitResponse;
 
@@ -81,6 +82,7 @@ class _LiveStats {
     this.traffic,
     this.downRate = 0,
     this.upRate = 0,
+    this.downHistory = const [],
   });
 
   final Duration duration;
@@ -88,17 +90,22 @@ class _LiveStats {
   final double downRate;
   final double upRate;
 
+  /// 下载速率历史（真实采样，M 版状态大卡流量曲线用；断开清零）。
+  final List<double> downHistory;
+
   _LiveStats copyWith({
     Duration? duration,
     TrafficStats? traffic,
     double? downRate,
     double? upRate,
+    List<double>? downHistory,
   }) =>
       _LiveStats(
         duration: duration ?? this.duration,
         traffic: traffic ?? this.traffic,
         downRate: downRate ?? this.downRate,
         upRate: upRate ?? this.upRate,
+        downHistory: downHistory ?? this.downHistory,
       );
 }
 
@@ -122,6 +129,7 @@ class _HomePageState extends State<HomePage> {
   final ValueNotifier<_LiveStats> _live = ValueNotifier(const _LiveStats());
   DateTime? _connectedSince;
   TrafficStats? _prevTraffic;
+  final List<double> _downHistory = [];
   DateTime? _prevTrafficAt;
   int _tickCount = 0;
   bool _trafficInFlight = false;
@@ -147,6 +155,7 @@ class _HomePageState extends State<HomePage> {
   /// 断开/重连失败时清零时长与流量（只通知状态卡，不整页 setState）。
   void _resetLiveStats() {
     _connectedSince = null;
+    _downHistory.clear();
     _prevTraffic = null;
     _prevTrafficAt = null;
     _live.value = const _LiveStats();
@@ -389,7 +398,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _checkUpdate({bool silent = false}) async {
-    final result = await _bridge.checkUpdate('1.0.3');
+    final result = await _bridge.checkUpdate('1.1.0');
     if (!mounted) return;
     if (result == null) {
       if (!silent) _showMessage('已是最新版（或检查更新失败，网络不通时稍后再试）');
@@ -688,12 +697,18 @@ class _HomePageState extends State<HomePage> {
           );
         }
       }
+      // 流量曲线只画真实采样速率，保留最近 40 个点（约 80 秒）。
+      _downHistory.add(downRate);
+      if (_downHistory.length > 40) {
+        _downHistory.removeRange(0, _downHistory.length - 40);
+      }
       final since = _connectedSince;
       _live.value = _LiveStats(
         duration: since == null ? _live.value.duration : now.difference(since),
         traffic: t,
         downRate: downRate,
         upRate: upRate,
+        downHistory: List.unmodifiable(_downHistory),
       );
     } finally {
       _trafficInFlight = false;
@@ -906,32 +921,53 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  /// 左侧图标导航栏（E/H 效果图）：logo + 图标/文字竖排，
-  /// 亮色选中浅绿底墨绿字，深色选中品牌红底白字。
+  /// M 版左侧栏：logo + cnm13 + 版本、横排导航药丸（选中蓝底白字）、
+  /// 底部系统代理开关卡（真实开关：开=自动接管，关=不接管，
+  /// PAC 细项仍在设置页；切换走与设置页相同的保存/重连路径）。
   Widget _buildSidebar(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final tokens = AppThemeTokens.of(context);
+    final proxyMode = _state.settings.systemProxyMode;
+    final proxyOn = proxyMode != core.SystemProxyMode.off;
     return SizedBox(
-      width: 104,
+      width: 216,
       child: Material(
         color: tokens.sidebarColor,
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const SizedBox(height: 22),
-            Image.asset('assets/logo.png', width: 46, height: 46, cacheWidth: 138),
-            const SizedBox(height: 6),
-            Text(
-              'cnm13',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w800,
-                color: scheme.onSurface,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 20, 18, 6),
+              child: Row(
+                children: [
+                  Image.asset('assets/logo.png',
+                      width: 40, height: 40, cacheWidth: 120),
+                  const SizedBox(width: 10),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'cnm13',
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                          color: scheme.onSurface,
+                        ),
+                      ),
+                      Text(
+                        'v1.1.0',
+                        style: TextStyle(
+                            fontSize: 11, color: scheme.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ],
               ),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 10),
             Expanded(
               child: ListView(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
+                padding: const EdgeInsets.symmetric(horizontal: 14),
                 children: [
                   for (final section in _Section.values)
                     Padding(
@@ -940,32 +976,33 @@ class _HomePageState extends State<HomePage> {
                         color: _section == section
                             ? tokens.sidebarSelectedColor
                             : Colors.transparent,
-                        borderRadius: BorderRadius.circular(tokens.cardRadius),
+                        borderRadius: BorderRadius.circular(14),
                         child: InkWell(
-                          borderRadius: BorderRadius.circular(tokens.cardRadius),
+                          borderRadius: BorderRadius.circular(14),
                           onTap: () => setState(() => _section = section),
                           child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 9),
-                            child: Column(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 11),
+                            child: Row(
                               children: [
                                 Icon(
                                   section.icon,
-                                  size: 22,
+                                  size: 20,
                                   color: _section == section
                                       ? tokens.sidebarSelectedForeground
                                       : scheme.onSurfaceVariant,
                                 ),
-                                const SizedBox(height: 3),
+                                const SizedBox(width: 12),
                                 Text(
                                   section.label,
                                   style: TextStyle(
-                                    fontSize: 12,
+                                    fontSize: 15,
                                     fontWeight: _section == section
                                         ? FontWeight.w700
-                                        : FontWeight.w400,
+                                        : FontWeight.w500,
                                     color: _section == section
                                         ? tokens.sidebarSelectedForeground
-                                        : scheme.onSurfaceVariant,
+                                        : scheme.onSurface,
                                   ),
                                 ),
                               ],
@@ -978,12 +1015,11 @@ class _HomePageState extends State<HomePage> {
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
+              padding: const EdgeInsets.fromLTRB(14, 4, 14, 4),
               child: AnimatedBuilder(
                 animation: _accountSync,
                 builder: (_, __) => Text(
                   _accountSync.statusText,
-                  textAlign: TextAlign.center,
                   style: TextStyle(
                       fontSize: 10,
                       height: 1.4,
@@ -993,12 +1029,46 @@ class _HomePageState extends State<HomePage> {
                 ),
               ),
             ),
+            // 系统代理开关卡（M 图左下）：状态与端口都是真实值。
             Padding(
-              padding: const EdgeInsets.fromLTRB(8, 8, 8, 16),
-              child: Text(
-                'sing-box v1.14.12\nXray v26.12.22\ncnm13 v1.0.3',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant),
+              padding: const EdgeInsets.fromLTRB(14, 6, 14, 16),
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(16, 14, 12, 10),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('系统代理',
+                        style: TextStyle(
+                            fontSize: 15, fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 2),
+                    Text(
+                      switch (proxyMode) {
+                        core.SystemProxyMode.auto =>
+                          '已开启 · ${_state.settings.mixedPort}',
+                        core.SystemProxyMode.pac =>
+                          'PAC · ${_state.settings.mixedPort}',
+                        core.SystemProxyMode.off => '已关闭',
+                      },
+                      style: TextStyle(
+                          fontSize: 12, color: scheme.onSurfaceVariant),
+                    ),
+                    Switch(
+                      value: proxyOn,
+                      onChanged: (v) async {
+                        setState(() => _state.settings.systemProxyMode = v
+                            ? core.SystemProxyMode.auto
+                            : core.SystemProxyMode.off);
+                        await _saveSettings(
+                            v ? '系统代理已开启（自动接管）' : '系统代理已关闭',
+                            reconnect: true);
+                      },
+                    ),
+                  ],
+                ),
               ),
             ),
           ],
@@ -1081,6 +1151,8 @@ class _HomePageState extends State<HomePage> {
   Widget _buildHome(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final wide = MediaQuery.sizeOf(context).width >= 900;
+    // 窄屏（安卓）走 M 版大圆钮主页；宽屏走侧栏+深色大卡+节点网格。
+    if (!wide) return _buildMobileHome(context);
     // CustomScrollView + SliverGrid.builder：节点再多也只构建可见卡片，
     // 流量/时长仍走 _live 局部刷新，不牵连整页（性能不回退）。
     return CustomScrollView(
@@ -1134,51 +1206,7 @@ class _HomePageState extends State<HomePage> {
                       ],
                     ),
                     const SizedBox(height: 16),
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        if (constraints.maxWidth >= 860) {
-                          return IntrinsicHeight(
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Expanded(
-                                    flex: 5,
-                                    child: _buildConnectionCard(context)),
-                                const SizedBox(width: 14),
-                                Expanded(
-                                    flex: 3,
-                                    child: _buildTrafficCard(context, true)),
-                                const SizedBox(width: 14),
-                                Expanded(
-                                    flex: 3,
-                                    child: _buildTrafficCard(context, false)),
-                              ],
-                            ),
-                          );
-                        }
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            _buildConnectionCard(context),
-                            const SizedBox(height: 14),
-                            IntrinsicHeight(
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  Expanded(
-                                      child: _buildTrafficCard(context, true)),
-                                  const SizedBox(width: 14),
-                                  Expanded(
-                                      child: _buildTrafficCard(context, false)),
-                                ],
-                              ),
-                            ),
-                          ],
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 16),
-                    _buildModeRow(context),
+                    _buildConnectionCard(context),
                     const SizedBox(height: 20),
                     _buildNodeHeader(context),
                     const SizedBox(height: 12),
@@ -1225,6 +1253,493 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  /// M 版安卓主页：深蓝星空渐变底、顶部 logo+模式钮、中央大圆环
+  /// 电源钮（点按连接/断开，弧环随状态动画）、已连接状态+当前节点+
+  /// 真延迟/真实速率、底部白色常用节点卡（收藏优先、其次低延迟，
+  /// 点按选中）。下方保留导入/添加/高级入口，功能不丢。
+  Widget _buildMobileHome(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    // 常用节点：收藏在前，其余按真延迟/TCP 延迟升序，未测排后。
+    final order = [for (var i = 0; i < _nodes.length; i++) i]..sort((a, b) {
+        final na = _nodes[a], nb = _nodes[b];
+        final fa = na.coreNode?.favorite == true ? 0 : 1;
+        final fb = nb.coreNode?.favorite == true ? 0 : 1;
+        if (fa != fb) return fa - fb;
+        final la = na.realLatencyMs ?? na.latencyMs ?? 1 << 30;
+        final lb = nb.realLatencyMs ?? nb.latencyMs ?? 1 << 30;
+        return la.compareTo(lb);
+      });
+    final common = order.take(8).toList();
+    return ListView(
+      padding: EdgeInsets.zero,
+      children: [
+        Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0xFF1B2450), Color(0xFF101736), Color(0xFF0B1128)],
+            ),
+          ),
+          child: CustomPaint(
+            painter: const _StarryPainter(),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 18, 20, 22),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Image.asset('assets/logo.png',
+                          width: 34, height: 34, cacheWidth: 102),
+                      const SizedBox(width: 9),
+                      const Text('cnm13',
+                          style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white)),
+                      const Spacer(),
+                      PopupMenuButton<ProxyMode>(
+                        tooltip: '代理模式',
+                        initialValue: _mode,
+                        onSelected: _setMode,
+                        itemBuilder: (_) => [
+                          for (final mode in ProxyMode.values)
+                            PopupMenuItem(
+                                value: mode, child: Text(mode.label)),
+                        ],
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 18, vertical: 9),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF2A3468),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(_mode.label,
+                              style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w700)),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 26),
+                  _PowerRing(
+                    connected: _connected,
+                    busy: _busy,
+                    enabled: _nodes.isNotEmpty,
+                    onTap: _toggleConnection,
+                  ),
+                  const SizedBox(height: 18),
+                  ValueListenableBuilder<_LiveStats>(
+                    valueListenable: _live,
+                    builder: (context, live, _) {
+                      final node = _nodes.isEmpty ? null : _selectedNode;
+                      final ms = node?.realLatencyMs ?? node?.latencyMs;
+                      return Column(
+                        children: [
+                          Text(
+                            _busy
+                                ? '处理中…'
+                                : (_connected ? '已连接' : '未连接'),
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                              color: _connected
+                                  ? AppColors.mGreen
+                                  : const Color(0xFF9AA6C4),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            _nodes.isEmpty
+                                ? '还没有节点'
+                                : (_connected
+                                    ? _connectionLabel()
+                                    : node!.name),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                                fontSize: 26,
+                                fontWeight: FontWeight.w800,
+                                color: Colors.white),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            _nodes.isEmpty
+                                ? '导入订阅或添加节点后点大圆钮连接'
+                                : '${ms != null ? '$ms ms · ' : '延迟未测 · '}'
+                                    '↓ ${_fmtBytes(live.downRate)}/s '
+                                    '↑ ${_fmtBytes(live.upRate)}/s'
+                                    '${_connected ? ' · ${_durationText(live.duration)}' : ''}',
+                            style: const TextStyle(
+                                fontSize: 13, color: Color(0xFF9AA6C4)),
+                          ),
+                          if (_connected)
+                            Text(_health.label,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: _health.state == core.HealthState.ok
+                                      ? AppColors.mGreen
+                                      : const Color(0xFF9AA6C4),
+                                )),
+                        ],
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 22),
+                  // 底部白色常用节点卡（M 图）：横排地区+延迟，点按选中。
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(24),
+                    ),
+                    child: _nodes.isEmpty
+                        ? Column(
+                            children: [
+                              const Text('还没有节点',
+                                  style: TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF141A2E))),
+                              const SizedBox(height: 6),
+                              const Text('cnm13 不内置节点，请自备订阅导入',
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      color: Color(0xFF6B7590))),
+                              const SizedBox(height: 12),
+                              Wrap(
+                                spacing: 10,
+                                children: [
+                                  FilledButton(
+                                    onPressed:
+                                        _busy ? null : _importSubscription,
+                                    child: const Text('导入订阅'),
+                                  ),
+                                  OutlinedButton(
+                                    onPressed: _busy ? null : _addNode,
+                                    child: const Text('添加节点'),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          )
+                        : SizedBox(
+                            height: 116,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              itemCount: common.length,
+                              separatorBuilder: (_, __) =>
+                                  const SizedBox(width: 6),
+                              itemBuilder: (context, i) {
+                                final index = common[i];
+                                final node = _nodes[index];
+                                final ms =
+                                    node.realLatencyMs ?? node.latencyMs;
+                                final selected =
+                                    index == _selectedNodeIndex;
+                                return InkWell(
+                                  borderRadius: BorderRadius.circular(16),
+                                  onTap: () => _selectNode(index),
+                                  child: Container(
+                                    width: 84,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10, vertical: 10),
+                                    decoration: BoxDecoration(
+                                      color: selected
+                                          ? const Color(0xFFE8ECF8)
+                                          : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(16),
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(node.name,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w800,
+                                                color: Color(0xFF141A2E))),
+                                        const Spacer(),
+                                        Text(
+                                          ms != null ? '$ms' : '—',
+                                          style: TextStyle(
+                                            fontSize: 19,
+                                            fontWeight: FontWeight.w800,
+                                            color: latencyColor(context, ms),
+                                          ),
+                                        ),
+                                        const Text('ms',
+                                            style: TextStyle(
+                                                fontSize: 11,
+                                                color: Color(0xFF6B7590))),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  OutlinedButton(
+                      onPressed: _importSubscription,
+                      child: const Text('导入订阅')),
+                  OutlinedButton(
+                      onPressed: _addNode, child: const Text('添加节点')),
+                  OutlinedButton(
+                      onPressed: _nodes.isEmpty ? null : _testAllLatency,
+                      child: const Text('测全部延迟')),
+                  OutlinedButton(
+                      onPressed: () =>
+                          setState(() => _section = _Section.nodes),
+                      child: const Text('全部节点')),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  const Text('TUN', style: TextStyle(fontWeight: FontWeight.w700)),
+                  _tunSwitch(),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '系统代理 ${switch (_state.settings.systemProxyMode) {
+                        core.SystemProxyMode.auto => '自动接管',
+                        core.SystemProxyMode.pac => 'PAC',
+                        core.SystemProxyMode.off => '不接管',
+                      }} · ${_state.settings.mixedPort}',
+                      style: TextStyle(
+                          fontSize: 13, color: scheme.onSurfaceVariant),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              if (_state.subscriptionUrls.isNotEmpty) ...[
+                _buildImportedSubscriptions(context),
+                const SizedBox(height: 14),
+              ],
+              _buildAdvancedEntries(context),
+              const SizedBox(height: 14),
+              _buildPerksEntry(context),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// M 版节点页分组列表（窄屏）：按订阅分组、圆形首字头像、
+  /// 协议、右侧延迟彩色、选中打勾高亮；收藏/菜单/多选入口保留。
+  Widget _buildNodeGroupedList(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    if (_nodes.isEmpty) return _nodeGridSliver(context);
+    final visible = _visibleNodes;
+    if (visible.isEmpty) return _nodeGridSliver(context);
+    final groups = <String, List<(int, NodeItem)>>{};
+    for (final item in visible) {
+      groups.putIfAbsent(_subscriptionLabel(item.$2), () => []).add(item);
+    }
+    const avatarColors = [
+      Color(0xFFFCE8E9),
+      Color(0xFFE3EBFD),
+      Color(0xFFFFF1D6),
+      Color(0xFFE9E4FD),
+      Color(0xFFDFF5EA),
+      Color(0xFFFCE4F1),
+    ];
+    return SliverPadding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+      sliver: SliverList.list(
+        children: [
+          for (final entry in groups.entries) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 14, 4, 8),
+              child: Text('${entry.key} · ${entry.value.length} 个',
+                  style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: scheme.onSurfaceVariant)),
+            ),
+            for (final (index, node) in entry.value)
+              Builder(builder: (context) {
+                final selected = index == _selectedNodeIndex;
+                final ms = node.realLatencyMs ?? node.latencyMs;
+                final coreNode = node.coreNode;
+                final checked =
+                    coreNode != null && _checkedNodeIds.contains(coreNode.id);
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Material(
+                    color: selected
+                        ? scheme.primary.withValues(alpha: 0.10)
+                        : scheme.surface,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(18),
+                      side: BorderSide(
+                          color: selected
+                              ? AppColors.mBlue
+                              : scheme.outline,
+                          width: selected ? 1.6 : 1),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () => _multiSelect && coreNode != null
+                          ? setState(() => checked
+                              ? _checkedNodeIds.remove(coreNode.id)
+                              : _checkedNodeIds.add(coreNode.id))
+                          : _selectNode(index),
+                      onLongPress: () => _renameNode(index),
+                      child: Padding(
+                        padding:
+                            const EdgeInsets.fromLTRB(14, 12, 6, 12),
+                        child: Row(
+                          children: [
+                            if (_multiSelect)
+                              Checkbox(
+                                value: checked,
+                                onChanged: coreNode == null
+                                    ? null
+                                    : (v) => setState(() => v == true
+                                        ? _checkedNodeIds.add(coreNode.id)
+                                        : _checkedNodeIds
+                                            .remove(coreNode.id)),
+                              ),
+                            CircleAvatar(
+                              radius: 24,
+                              backgroundColor: avatarColors[
+                                  node.name.hashCode.abs() %
+                                      avatarColors.length],
+                              child: Text(
+                                node.name.isEmpty
+                                    ? '?'
+                                    : String.fromCharCode(node.name.runes.first),
+                                style: const TextStyle(
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF141A2E)),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment:
+                                    CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(node.name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                                fontSize: 16,
+                                                fontWeight: FontWeight.w800)),
+                                      ),
+                                      if (selected) ...[
+                                        const SizedBox(width: 6),
+                                        const Icon(Icons.check,
+                                            size: 18,
+                                            color: AppColors.mBlue),
+                                      ],
+                                    ],
+                                  ),
+                                  Text(
+                                    '${node.protocol} · ${node.address}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                        fontSize: 12,
+                                        color: scheme.onSurfaceVariant),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Text(
+                                  ms != null ? '$ms ms' : '未测',
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w800,
+                                    color: latencyColor(context, ms),
+                                  ),
+                                ),
+                                Text(
+                                  node.realLatencyMs != null
+                                      ? '真延迟'
+                                      : 'TCP',
+                                  style: TextStyle(
+                                      fontSize: 11,
+                                      color: scheme.onSurfaceVariant),
+                                ),
+                              ],
+                            ),
+                            PopupMenuButton<String>(
+                              tooltip: '节点操作',
+                              padding: EdgeInsets.zero,
+                              onSelected: (action) =>
+                                  _nodeAction(action, index),
+                              itemBuilder: (_) => const [
+                                PopupMenuItem(
+                                    value: 'rename', child: Text('改名')),
+                                PopupMenuItem(
+                                    value: 'select', child: Text('设为当前')),
+                                PopupMenuItem(
+                                    value: 'latency',
+                                    child: Text('测 TCP 延迟')),
+                                PopupMenuItem(
+                                    value: 'realLatency',
+                                    child: Text('测真延迟（需已连接）')),
+                                PopupMenuItem(
+                                    value: 'copy', child: Text('复制分享链接')),
+                                PopupMenuItem(
+                                    value: 'qr', child: Text('二维码分享')),
+                                PopupMenuItem(
+                                    value: 'edit', child: Text('编辑链接')),
+                                PopupMenuItem(
+                                    value: 'editFields',
+                                    child: Text('编辑字段')),
+                                PopupMenuItem(
+                                    value: 'favorite',
+                                    child: Text('收藏/取消收藏')),
+                                PopupMenuItem(
+                                    value: 'delete', child: Text('删除节点')),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildConnectionCard(BuildContext context) {
     // 只监听 _live：每秒时长更新只重建这张卡，不牵连整页/节点列表。
     return ValueListenableBuilder<_LiveStats>(
@@ -1233,125 +1748,220 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  /// M 版深色状态大卡（桌面图）：当前代理组、上下行真实速率、
+  /// 当前节点大字、协议·真延迟、绿色流量曲线（真实采样）、
+  /// 模式钮（规则/全局/绕过大陆/直连四模式全保留）、连接/断开、
+  /// TUN 开关与健康状态。无节点/未连接显示真实空状态，不写死示意数据。
   Widget _connectionCard(BuildContext context, _LiveStats live) {
-    final scheme = Theme.of(context).colorScheme;
-    final tokens = AppThemeTokens.of(context);
-    return Card(
-      child: Padding(
-        padding: EdgeInsets.all(tokens.cardPadding),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        width: 9,
-                        height: 9,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: _connected
-                              ? tokens.accent
-                              : scheme.onSurfaceVariant,
-                        ),
+    final active = _state.activeGroup;
+    final groupLabel = _state.chain.enabled
+        ? '链式代理'
+        : (active != null && active.kind == core.StrategyKind.auto
+            ? '当前代理组 · 自动选择'
+            : '当前代理组 · 手动选择');
+    final node = _nodes.isEmpty ? null : _selectedNode;
+    final realMs = node?.realLatencyMs;
+    final sub = _nodes.isEmpty
+        ? '先导入订阅或添加节点'
+        : '${node!.protocol}'
+            '${realMs != null ? ' · 真延迟 $realMs ms' : (node.latencyMs != null ? ' · TCP ${node.latencyMs} ms' : ' · 延迟未测')}'
+            '${_connected ? ' · 已连接 ${_durationText(live.duration)} · 127.0.0.1:${_state.settings.mixedPort}' : ''}';
+    return Container(
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF131C36), AppColors.mNavy, Color(0xFF0C1428)],
+        ),
+        borderRadius: BorderRadius.circular(24),
+      ),
+      padding: const EdgeInsets.fromLTRB(26, 22, 26, 22),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(groupLabel,
+                    style: const TextStyle(
+                        fontSize: 13, color: Color(0xFF9AA6C4))),
+              ),
+              Text(
+                _connected
+                    ? '↓ ${_fmtBytes(live.downRate)}/s   ↑ ${_fmtBytes(live.upRate)}/s'
+                    : '↓ —   ↑ —',
+                style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                flex: 3,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _connected
+                          ? _connectionLabel()
+                          : (_nodes.isEmpty ? '还没有节点' : node!.name),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 34,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
                       ),
-                      const SizedBox(width: 7),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(sub,
+                        style: const TextStyle(
+                            fontSize: 13, color: Color(0xFF9AA6C4))),
+                    if (_connected) ...[
+                      const SizedBox(height: 4),
                       Text(
-                        _connected ? '当前连接' : '未连接',
+                        _health.label,
                         style: TextStyle(
                           fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: _connected
-                              ? tokens.accent
-                              : scheme.onSurfaceVariant,
+                          fontWeight: FontWeight.w700,
+                          color: _health.state == core.HealthState.ok
+                              ? AppColors.mGreen
+                              : (_health.state == core.HealthState.unknown
+                                  ? const Color(0xFF9AA6C4)
+                                  : AppColors.brandRedBright),
                         ),
                       ),
                     ],
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    _connected
-                        ? _connectionLabel()
-                        : (_nodes.isEmpty ? '还没有节点' : _selectedNode.name),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: tokens.glassCard ? 32 : (tokens.dataCardEmphasis ? 26 : 23),
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    _connected
-                        ? '${_selectedNode.protocol} · 已连接 ${_durationText(live.duration)}'
-                            ' · 本地代理 127.0.0.1:${_state.settings.mixedPort}'
-                            '${_bridge.connectionStatus == null ? '' : '\n${_bridge.connectionStatus}'}'
-                        : _nodes.isEmpty
-                            ? '先导入订阅或添加节点'
-                            : '选择节点后点「连接」',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                  if (_connected) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      _health.label,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: _health.state == core.HealthState.ok
-                            ? tokens.accent
-                            : (_health.state == core.HealthState.unknown
-                                ? scheme.onSurfaceVariant
-                                : AppColors.latencyRed),
-                      ),
-                    ),
+                    if (_bridge.connectionStatus != null && _connected)
+                      Text(_bridge.connectionStatus!,
+                          style: const TextStyle(
+                              fontSize: 12, color: Color(0xFF9AA6C4))),
                   ],
-                ],
+                ),
               ),
-            ),
-            const SizedBox(width: 12),
-            if (_connected)
-              Theme.of(context).brightness == Brightness.dark
-                  ? FilledButton(
-                      onPressed: _busy ? null : _toggleConnection,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: AppColors.brandRed,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 22, vertical: 14),
-                      ),
-                      child: Text(_busy ? '处理中…' : '断开'),
-                    )
-                  : OutlinedButton(
-                      onPressed: _busy ? null : _toggleConnection,
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: AppColors.brandRed,
-                        side: const BorderSide(color: AppColors.brandRed),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 22, vertical: 14),
-                      ),
-                      child: Text(_busy ? '处理中…' : '断开'),
-                    )
-            else
+              const SizedBox(width: 16),
+              Expanded(
+                flex: 2,
+                child: SizedBox(
+                  height: 64,
+                  child: CustomPaint(
+                    painter: _TrafficSparklinePainter(live.downHistory),
+                    child: live.downHistory.length < 2
+                        ? const Align(
+                            alignment: Alignment.centerRight,
+                            child: Text('流量曲线待采样',
+                                style: TextStyle(
+                                    fontSize: 11, color: Color(0xFF64719A))),
+                          )
+                        : null,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              for (final mode in const [
+                ProxyMode.rule,
+                ProxyMode.global,
+                ProxyMode.bypassMainland,
+                ProxyMode.direct,
+              ])
+                ChoiceChip(
+                  label: Text(mode.label),
+                  selected: _mode == mode,
+                  showCheckmark: false,
+                  selectedColor: AppColors.brandRed,
+                  backgroundColor: const Color(0xFF263154),
+                  labelStyle: const TextStyle(
+                      color: Colors.white, fontWeight: FontWeight.w700),
+                  side: BorderSide.none,
+                  onSelected: (_) => _setMode(mode),
+                ),
+              const SizedBox(width: 6),
+              const Text('TUN',
+                  style: TextStyle(
+                      color: Colors.white, fontWeight: FontWeight.w700)),
+              _tunSwitch(),
+              Text(
+                '累计 ↓ ${_fmtBytes((live.traffic?.downTotal ?? 0).toDouble())}'
+                ' ↑ ${_fmtBytes((live.traffic?.upTotal ?? 0).toDouble())}',
+                style:
+                    const TextStyle(fontSize: 12, color: Color(0xFF9AA6C4)),
+              ),
               FilledButton(
-                onPressed: (_busy || _nodes.isEmpty) ? null : _toggleConnection,
+                onPressed:
+                    (_busy || _nodes.isEmpty) ? null : _toggleConnection,
                 style: FilledButton.styleFrom(
-                  backgroundColor: tokens.accent,
+                  backgroundColor:
+                      _connected ? AppColors.brandRed : AppColors.mGreen,
                   foregroundColor: Colors.white,
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+                      const EdgeInsets.symmetric(horizontal: 30, vertical: 16),
                 ),
-                child: Text(_busy ? '处理中…' : '连接'),
+                child: Text(_busy ? '处理中…' : (_connected ? '断开' : '连接')),
               ),
-          ],
-        ),
+            ],
+          ),
+        ],
       ),
+    );
+  }
+
+  /// TUN 开关（大卡/设置共用同一逻辑）：Windows 非管理员先提示提权重启。
+  Widget _tunSwitch() {
+    return Switch(
+      value: _tunEnabled,
+      onChanged: (value) async {
+        if (value && Platform.isWindows && !await TunAdmin.isElevated()) {
+          if (!mounted) return;
+          final ok = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('TUN 需要管理员权限'),
+              content: const Text(core.tunElevationPrompt),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: const Text('取消')),
+                FilledButton(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: const Text('以管理员身份重启')),
+              ],
+            ),
+          );
+          if (ok != true) return;
+          _state.tunEnabled = true;
+          _persist();
+          try {
+            await _bridge.disconnect();
+          } catch (_) {}
+          try {
+            await TunAdmin.relaunchElevated();
+          } catch (e) {
+            if (mounted) _showError('提权重启失败：$e');
+            return;
+          }
+          exit(0);
+        }
+        try {
+          await _bridge.setTunEnabled(value);
+          if (mounted) setState(() => _tunEnabled = value);
+          _state.tunEnabled = value;
+          _persist();
+        } catch (e) {
+          if (mounted) _showError(e);
+        }
+      },
     );
   }
 
@@ -1362,59 +1972,6 @@ class _HomePageState extends State<HomePage> {
       return '${(b / 1024 / 1024).toStringAsFixed(2)} MB';
     }
     return '${(b / 1024 / 1024 / 1024).toStringAsFixed(2)} GB';
-  }
-
-  /// 下载/上传各一张状态卡（E/H 效果图三卡布局）；只监听 _live 局部刷新。
-  Widget _buildTrafficCard(BuildContext context, bool download) {
-    return ValueListenableBuilder<_LiveStats>(
-      valueListenable: _live,
-      builder: (context, live, _) {
-        final scheme = Theme.of(context).colorScheme;
-        final tokens = AppThemeTokens.of(context);
-        final rate = download ? live.downRate : live.upRate;
-        final total =
-            download ? live.traffic?.downTotal : live.traffic?.upTotal;
-        return Card(
-          child: Padding(
-            padding: EdgeInsets.all(tokens.cardPadding),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  download ? '下载速度' : '上传速度',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  _connected
-                      ? '${download ? '↓' : '↑'} ${_fmtBytes(rate)}/s'
-                      : '${download ? '↓' : '↑'} —',
-                  style: TextStyle(
-                    fontSize: tokens.dataCardEmphasis ? 28 : 23,
-                    fontWeight: FontWeight.w800,
-                    color: tokens.dataCardEmphasis ? scheme.primary : null,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  _connected
-                      ? '累计 ${_fmtBytes((total ?? 0).toDouble())}'
-                      : '未连接',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
   }
 
   Widget _buildModeRow(BuildContext context) {
@@ -1454,54 +2011,7 @@ class _HomePageState extends State<HomePage> {
           children: [
             const Text('TUN', style: TextStyle(fontWeight: FontWeight.w700)),
             const SizedBox(width: 6),
-            Switch(
-              value: _tunEnabled,
-              onChanged: (value) async {
-                // Windows 开 TUN 需管理员：非管理员先明确提示，
-                // 确认后保存开关、断开连接（恢复系统代理）、
-                // 以管理员身份重启；取消则开关保持原状。
-                if (value && Platform.isWindows && !await TunAdmin.isElevated()) {
-                  if (!mounted) return;
-                  final ok = await showDialog<bool>(
-                    context: context,
-                    builder: (ctx) => AlertDialog(
-                      title: const Text('TUN 需要管理员权限'),
-                      content: const Text(core.tunElevationPrompt),
-                      actions: [
-                        TextButton(
-                            onPressed: () => Navigator.pop(ctx, false),
-                            child: const Text('取消')),
-                        FilledButton(
-                            onPressed: () => Navigator.pop(ctx, true),
-                            child: const Text('以管理员身份重启')),
-                      ],
-                    ),
-                  );
-                  if (ok != true) return;
-                  _state.tunEnabled = true;
-                  _persist();
-                  try {
-                    await _bridge.disconnect();
-                  } catch (_) {}
-                  try {
-                    await TunAdmin.relaunchElevated();
-                  } catch (e) {
-                    if (mounted) _showError('提权重启失败：$e');
-                    return;
-                  }
-                  exit(0);
-                }
-                try {
-                  await _bridge.setTunEnabled(value);
-                  if (mounted) setState(() => _tunEnabled = value);
-                  _state.tunEnabled = value;
-                  _persist();
-                } catch (e) {
-                  // 桥接层已回滚，开关 UI 保持切换前状态。
-                  if (mounted) _showError(e);
-                }
-              },
-            ),
+            _tunSwitch(),
           ],
         ),
       ],
@@ -1935,7 +2445,7 @@ class _HomePageState extends State<HomePage> {
                   crossAxisCount: columns,
                   mainAxisSpacing: 14,
                   crossAxisSpacing: 14,
-                  mainAxisExtent: 146,
+                  mainAxisExtent: 184,
                 ),
                 itemCount: visible.length,
                 itemBuilder: (context, i) =>
@@ -1948,7 +2458,20 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  /// 单张节点卡：国家徽章/收藏/改名/⋮菜单/协议/延迟/使用中，
+  /// 节点所属订阅的展示名（备注优先，无备注显示「订阅」，手动节点为空）。
+  String _subscriptionLabel(NodeItem node) {
+    final group = node.coreNode?.group;
+    if (group == null || group.isEmpty) return '手动添加';
+    for (final sub in _state.subscriptions) {
+      if (sub.url == group) {
+        return sub.remark.trim().isNotEmpty ? sub.remark.trim() : '订阅';
+      }
+    }
+    return '订阅';
+  }
+
+  /// 单张节点卡（M 版）：名称/协议·订阅/延迟弧环/使用中绿标，
+  /// 收藏/改名/⋮菜单入口全保留，选中蓝边框。
   /// 点选设为当前、长按改名（v0.4.0 入口全保留）。
   Widget _buildNodeCard(BuildContext context, int index, ColorScheme scheme) {
     final node = _nodes[index];
@@ -1957,16 +2480,13 @@ class _HomePageState extends State<HomePage> {
     final coreNode = node.coreNode;
     final checked = coreNode != null && _checkedNodeIds.contains(coreNode.id);
     final tokens = AppThemeTokens.of(context);
-    final accent = tokens.accent;
     return Material(
-      color: selected
-          ? accent.withValues(alpha: tokens.glassCard ? 0.25 : 0.10)
-          : scheme.surface,
+      color: scheme.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(tokens.cardRadius),
         side: BorderSide(
-          color: selected ? accent : scheme.outline,
-          width: selected ? 1.8 : 1,
+          color: selected ? AppColors.mBlue : scheme.outline,
+          width: selected ? 2 : 1,
         ),
       ),
       clipBehavior: Clip.antiAlias,
@@ -2001,7 +2521,7 @@ class _HomePageState extends State<HomePage> {
                     padding:
                         const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                     decoration: BoxDecoration(
-                      color: selected ? accent : scheme.surfaceContainerHighest,
+                      color: selected ? AppColors.mBlue : scheme.surfaceContainerHighest,
                       borderRadius: BorderRadius.circular(7),
                     ),
                     child: Text(
@@ -2072,7 +2592,7 @@ class _HomePageState extends State<HomePage> {
               Padding(
                 padding: const EdgeInsets.only(right: 8),
                 child: Text(
-                  '${node.address}${coreNode?.group != null ? ' · 订阅' : ''}',
+                  '${node.protocol} · ${_subscriptionLabel(node)} · ${node.address}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -2085,65 +2605,40 @@ class _HomePageState extends State<HomePage> {
               Padding(
                 padding: const EdgeInsets.only(right: 8),
                 child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: scheme.surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        node.protocol,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                    const Spacer(),
-                    if (selected && _connected) ...[
+                    if (selected && _connected)
                       Container(
-                        width: 8,
-                        height: 8,
-                        decoration: const BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: AppColors.connectedGreen,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: AppColors.mint,
+                          borderRadius: BorderRadius.circular(999),
                         ),
-                      ),
-                      const SizedBox(width: 5),
-                      const Text(
-                        '使用中',
+                        child: const Text(
+                          '使用中',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.connectedGreen,
+                          ),
+                        ),
+                      )
+                    else
+                      Text(
+                        selected ? '已选中' : '',
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
-                          color: AppColors.connectedGreen,
+                          color: scheme.primary,
                         ),
                       ),
-                      const SizedBox(width: 10),
-                    ],
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Text(
-                          node.realLatencyMs == null
-                              ? '真 —'
-                              : '真 ${node.realLatencyMs} ms',
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                            color: latencyColor(context, node.realLatencyMs),
-                          ),
-                        ),
-                        Text(
-                          latency == null ? 'TCP —' : 'TCP $latency ms',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
+                    const Spacer(),
+                    _LatencyRing(
+                      latencyMs: node.realLatencyMs ?? latency,
+                      label: node.realLatencyMs != null
+                          ? '真 ms'
+                          : (latency != null ? 'TCP ms' : '未测'),
                     ),
                   ],
                 ),
@@ -2485,10 +2980,12 @@ class _HomePageState extends State<HomePage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Text(
-                      '节点',
-                      style:
-                          TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+                    Text(
+                      MediaQuery.sizeOf(context).width >= 900
+                          ? '节点'
+                          : '选择节点',
+                      style: const TextStyle(
+                          fontSize: 26, fontWeight: FontWeight.w800),
                     ),
                     const SizedBox(height: 14),
                     _buildNodeHeader(context),
@@ -2499,7 +2996,9 @@ class _HomePageState extends State<HomePage> {
             ),
           ),
         ),
-        _nodeGridSliver(context),
+        MediaQuery.sizeOf(context).width >= 900
+            ? _nodeGridSliver(context)
+            : _buildNodeGroupedList(context),
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
           sliver: SliverToBoxAdapter(
@@ -3609,7 +4108,7 @@ class _HomePageState extends State<HomePage> {
               }),
               ListTile(
                 title: const Text('立即检查更新'),
-                subtitle: const Text('当前 v1.0.3'),
+                subtitle: const Text('当前 v1.1.0'),
                 trailing: const Icon(Icons.system_update_outlined),
                 onTap: () => _checkUpdate(),
               ),
@@ -3732,7 +4231,7 @@ class _HomePageState extends State<HomePage> {
               ),
               const SizedBox(height: 8),
               Text(
-                'cnm13 v1.0.3 · 威软科技多核心代理客户端\n'
+                'cnm13 v1.1.0 · 威软科技多核心代理客户端\n'
                 '核心 sing-box（GPL-3.0）+ Xray-core（MPL-2.0，Windows）\n'
                 '不内置节点、不卖节点，请自备订阅或节点链接。',
                 style: TextStyle(
@@ -4548,4 +5047,278 @@ class _NodeEditorDialogState extends State<_NodeEditorDialog> {
       ],
     );
   }
+}
+
+/// M 版延迟弧环：弧长随延迟（0–300ms 映射），绿/黄/红着色，
+/// 中央延迟数字；未测显示 — 与灰环。不写死数据。
+class _LatencyRing extends StatelessWidget {
+  const _LatencyRing({required this.latencyMs, required this.label});
+
+  final int? latencyMs;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final ms = latencyMs;
+    return SizedBox(
+      width: 62,
+      height: 62,
+      child: CustomPaint(
+        painter: _LatencyRingPainter(
+          fraction: ms == null ? 0 : (ms / 300).clamp(0.06, 1).toDouble(),
+          color: latencyColor(context, ms),
+          track: Theme.of(context).colorScheme.surfaceContainerHighest,
+        ),
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                ms?.toString() ?? '—',
+                style: const TextStyle(
+                    fontSize: 17, fontWeight: FontWeight.w800),
+              ),
+              Text(label,
+                  style: TextStyle(
+                      fontSize: 9,
+                      color:
+                          Theme.of(context).colorScheme.onSurfaceVariant)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LatencyRingPainter extends CustomPainter {
+  const _LatencyRingPainter({
+    required this.fraction,
+    required this.color,
+    required this.track,
+  });
+
+  final double fraction;
+  final Color color;
+  final Color track;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final base = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 5
+      ..strokeCap = StrokeCap.round
+      ..color = track;
+    canvas.drawArc(rect.deflate(4), -math.pi / 2, math.pi * 2, false, base);
+    if (fraction > 0) {
+      final arc = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 5
+        ..strokeCap = StrokeCap.round
+        ..color = color;
+      canvas.drawArc(
+          rect.deflate(4), -math.pi / 2, math.pi * 2 * fraction, false, arc);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_LatencyRingPainter old) =>
+      old.fraction != fraction || old.color != color || old.track != track;
+}
+
+/// M 版流量曲线：真实下载速率历史折线（绿），带淡填充。
+class _TrafficSparklinePainter extends CustomPainter {
+  const _TrafficSparklinePainter(this.history);
+
+  final List<double> history;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (history.length < 2) return;
+    final maxRate = history.reduce(math.max);
+    final scale = maxRate <= 0 ? 1.0 : maxRate;
+    final dx = size.width / (history.length - 1);
+    final points = [
+      for (var i = 0; i < history.length; i++)
+        Offset(i * dx,
+            size.height - 4 - (history[i] / scale) * (size.height - 12)),
+    ];
+    final line = Path()..moveTo(points.first.dx, points.first.dy);
+    for (final point in points.skip(1)) {
+      line.lineTo(point.dx, point.dy);
+    }
+    final fill = Path.from(line)
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+    canvas.drawPath(
+        fill, Paint()..color = AppColors.mGreen.withValues(alpha: 0.16));
+    canvas.drawPath(
+      line,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.6
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..color = AppColors.mGreen,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_TrafficSparklinePainter old) =>
+      old.history != history;
+}
+
+/// 安卓主页星空点缀（确定性伪随机星点，不随重建闪烁）。
+class _StarryPainter extends CustomPainter {
+  const _StarryPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..color = Colors.white.withValues(alpha: 0.55);
+    var seed = 13;
+    double next() {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed / 0x7fffffff;
+    }
+
+    for (var i = 0; i < 90; i++) {
+      final x = next() * size.width;
+      final y = next() * size.height * 0.72;
+      canvas.drawCircle(Offset(x, y), next() * 1.6 + 0.5, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_StarryPainter old) => false;
+}
+
+/// M 版安卓大圆环电源钮：已连接绿弧环、未连接灰弧、处理中旋转弧。
+class _PowerRing extends StatefulWidget {
+  const _PowerRing({
+    required this.connected,
+    required this.busy,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final bool connected;
+  final bool busy;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  State<_PowerRing> createState() => _PowerRingState();
+}
+
+class _PowerRingState extends State<_PowerRing>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1400),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.busy) _controller.repeat();
+  }
+
+  @override
+  void didUpdateWidget(_PowerRing old) {
+    super.didUpdateWidget(old);
+    if (widget.busy && !_controller.isAnimating) {
+      _controller.repeat();
+    } else if (!widget.busy && _controller.isAnimating) {
+      _controller.stop();
+      _controller.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final color = widget.connected
+        ? AppColors.mGreen
+        : const Color(0xFF5A6690);
+    return Semantics(
+      button: true,
+      label: widget.connected ? '断开连接' : '连接',
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: (widget.busy || !widget.enabled) ? null : widget.onTap,
+        child: AnimatedBuilder(
+          animation: _controller,
+          builder: (context, _) => SizedBox(
+            width: 228,
+            height: 228,
+            child: CustomPaint(
+              painter: _PowerRingPainter(
+                color: color,
+                sweep: widget.busy
+                    ? math.pi * 1.2
+                    : (widget.connected ? math.pi * 1.72 : math.pi * 1.45),
+                rotation: _controller.value * math.pi * 2,
+              ),
+              child: Center(
+                child: Container(
+                  width: 150,
+                  height: 150,
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Color(0xFF1E2752),
+                  ),
+                  child: Icon(
+                    Icons.power_settings_new,
+                    size: 74,
+                    color: widget.enabled
+                        ? Colors.white
+                        : const Color(0xFF64719A),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PowerRingPainter extends CustomPainter {
+  const _PowerRingPainter({
+    required this.color,
+    required this.sweep,
+    required this.rotation,
+  });
+
+  final Color color;
+  final double sweep;
+  final double rotation;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = (Offset.zero & size).deflate(10);
+    canvas.drawArc(
+      rect,
+      -math.pi / 2 + rotation,
+      sweep,
+      false,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 13
+        ..strokeCap = StrokeCap.round
+        ..color = color,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_PowerRingPainter old) =>
+      old.color != color || old.sweep != sweep || old.rotation != rotation;
 }

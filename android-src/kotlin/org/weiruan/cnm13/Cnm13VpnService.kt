@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.IpPrefix
 import android.net.Network
@@ -82,7 +83,7 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
                     tempPath = context.cacheDir.absolutePath
                     fixAndroidStack = true
                     logMaxLines = 300L
-                    appVersion = "0.2.0"
+                    appVersion = "1.1.0"
                 })
                 setupDone = true
             }
@@ -90,21 +91,74 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_START -> {
-                val config = intent.getStringExtra(EXTRA_CONFIG)
-                val node = intent.getStringExtra(EXTRA_NODE) ?: ""
-                if (config.isNullOrEmpty()) {
-                    lastError = "配置为空"
+        // 全路径兜底：任何异常都记 lastError 并停服务，绝不闪退
+        // （Android 14+ startForeground 类型/权限问题曾致点连接闪退）。
+        try {
+            when (intent?.action) {
+                ACTION_START -> {
+                    val config = intent.getStringExtra(EXTRA_CONFIG)
+                    val node = intent.getStringExtra(EXTRA_NODE) ?: ""
+                    if (config.isNullOrEmpty()) {
+                        lastError = "配置为空"
+                        // 已由 startForegroundService 拉起：先进前台再停，
+                        // 避免 ForegroundServiceDidNotStartInTime 崩溃。
+                        runCatching { startForegroundCompat(node) }
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                        return START_NOT_STICKY
+                    }
+                    startForegroundCompat(node)
+                    safeExecute { startCore(config, node) }
+                }
+                ACTION_STOP -> safeExecute { stopCore() }
+                else -> {
+                    // 系统重启投递空 intent 等：不假装恢复连接，直接停。
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                startForeground(NOTIFICATION_ID, buildNotification(node))
-                executor.execute { startCore(config, node) }
             }
-            ACTION_STOP -> executor.execute { stopCore() }
+        } catch (t: Throwable) {
+            running = false
+            lastError = "VPN 服务启动失败：${t.message ?: t.toString()}"
+            Log.e("cnm13", "onStartCommand failed", t)
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            stopSelf()
+            return START_NOT_STICKY
         }
         return START_STICKY
+    }
+
+    /** Android 14+ 必须带类型调 startForeground，且与 manifest 的
+     *  specialUse + FOREGROUND_SERVICE_SPECIAL_USE 权限配套
+     *  （对照 sing-box 官方安卓客户端 SFA 与 Google ToyVpn 声明）。 */
+    private fun startForegroundCompat(nodeName: String) {
+        val notification = buildNotification(nodeName)
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    /** executor 已 shutdown 后再投递会抛 RejectedExecutionException，
+     *  回调路径（onRevoke/serviceStop 等）一律走这里兜底。 */
+    private fun safeExecute(task: () -> Unit) {
+        try {
+            executor.execute {
+                try {
+                    task()
+                } catch (t: Throwable) {
+                    Log.e("cnm13", "vpn task failed", t)
+                    lastError = t.message ?: t.toString()
+                }
+            }
+        } catch (t: Throwable) {
+            Log.e("cnm13", "executor rejected", t)
+        }
     }
 
     private fun buildNotification(nodeName: String): Notification {
@@ -148,7 +202,8 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
             running = true
             lastError = null
             Log.i("cnm13", "core started: $nodeName")
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // libbox 原生层可能抛 Error（.so 缺失/链接失败），一并兜底不闪退。
             running = false
             lastError = e.message ?: e.toString()
             Log.e("cnm13", "core start failed", e)
@@ -169,7 +224,7 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
     }
 
     override fun onRevoke() {
-        executor.execute { stopCore() }
+        safeExecute { stopCore() }
         super.onRevoke()
     }
 
@@ -180,12 +235,12 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
     // ---- CommandServerHandler ----
     override fun serviceStop() {
-        executor.execute { stopCore() }
+        safeExecute { stopCore() }
     }
 
     override fun serviceReload() {
         val config = lastConfig ?: return
-        executor.execute { startCore(config, lastNodeName) }
+        safeExecute { startCore(config, lastNodeName) }
     }
 
     override fun getSystemProxyStatus(): SystemProxyStatus =
@@ -195,7 +250,8 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
         }
 
     override fun setSystemProxyEnabled(enabled: Boolean) {
-        throw UnsupportedOperationException("Android 无系统代理开关")
+        // Android 无系统代理开关：静默忽略，抛异常进 Go 回调可能崩核心。
+        Log.d("cnm13", "setSystemProxyEnabled ignored: $enabled")
     }
 
     override fun triggerNativeCrash() {
@@ -206,9 +262,7 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
         Log.d("cnm13-core", message)
     }
 
-    override fun connectSSHAgent(): Int {
-        throw UnsupportedOperationException("不支持 SSH agent")
-    }
+    override fun connectSSHAgent(): Int = -1
 
     // ---- PlatformInterface ----
     override fun localDNSTransport(): LocalDNSTransport? = null
@@ -293,7 +347,8 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
         destinationAddress: String,
         destinationPort: Int
     ): ConnectionOwner {
-        throw UnsupportedOperationException("连接属主查询未接入")
+        // 未接入属主查询时返回空属主，核心按未知处理；抛异常可能崩核心。
+        return ConnectionOwner()
     }
 
     override fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
@@ -398,7 +453,8 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
     override fun cancelNotification(identifier: String, typeID: Int) {}
 
     override fun startNeighborMonitor(listener: NeighborUpdateListener) {
-        throw UnsupportedOperationException("邻居监控未接入")
+        // 邻居监控未接入： no-op，核心无邻居数据但不崩。
+        Log.d("cnm13", "neighbor monitor not implemented, ignored")
     }
 
     override fun closeNeighborMonitor(listener: NeighborUpdateListener) {}
@@ -410,7 +466,8 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
     override fun usePlatformShell(): Boolean = false
 
     override fun checkPlatformShell() {
-        throw UnsupportedOperationException("不支持平台 shell")
+        // usePlatformShell=false，核心不应调用；被调也只记录不抛。
+        Log.d("cnm13", "checkPlatformShell ignored")
     }
 
     override fun openShellSession(

@@ -1,8 +1,9 @@
 /**
  * cnm13 鸿蒙端主界面（骨架，未经 DevEco Studio 编译验证）。
  *
- * 视觉与交互对齐 Flutter 版：四主题可切换（A 现代极简/B 深色专业/
- * C 玻璃拟态/D 圆润活泼 + 跟随系统），logo 为 cnm13 专有红色 C 形标志
+ * 视觉与交互对齐 Flutter 版 v1.1.0 M 混搭版：深蓝星空大圆钮主页、
+ * 节点分组列表（圆形首字头像/延迟彩色/选中打勾）、红/蓝/绿配色
+ * 大圆角；亮色/深色/跟随系统可切换，logo 为 cnm13 专有红色 C 形标志
  * （图标已放入 resources/base/media/app_icon.png，界面内图片资产待接入，
  * 见 harmony/README.md TODO，此处暂用红色圆形占位并标注）。
  *
@@ -39,21 +40,21 @@ interface Palette {
 }
 
 const LIGHT: Palette = {
-  background: '#F6F7F9',
+  background: '#EEF1FB',
   card: '#FFFFFF',
-  textPrimary: '#1A1D21',
-  textSecondary: '#6B7280',
-  accent: '#D92323',
-  border: '#E5E7EB',
+  textPrimary: '#141A2E',
+  textSecondary: '#6B7590',
+  accent: '#2F5BFF',
+  border: '#DDE3F2',
 };
 
 const DARK: Palette = {
-  background: '#121418',
-  card: '#1C1F24',
-  textPrimary: '#F3F4F6',
-  textSecondary: '#9CA3AF',
-  accent: '#E5484D',
-  border: '#2A2E35',
+  background: '#0B1122',
+  card: '#161E33',
+  textPrimary: '#F2F5FF',
+  textSecondary: '#9AA6C4',
+  accent: '#5B82FF',
+  border: '#263154',
 };
 
 @Entry
@@ -343,6 +344,17 @@ struct Index {
   @Builder
   NodeRow(node: NodeConfig) {
     Row() {
+      // M 版圆形首字头像
+      Text(node.name.length > 0 ? node.name.charAt(0) : '?')
+        .fontSize(17)
+        .fontWeight(FontWeight.Bold)
+        .fontColor('#141A2E')
+        .textAlign(TextAlign.Center)
+        .width(48)
+        .height(48)
+        .backgroundColor('#E3EBFD')
+        .borderRadius(24)
+        .margin({ right: 12 })
       Column() {
         Text(node.name)
           .fontSize(15)
@@ -359,9 +371,10 @@ struct Index {
         .fontColor(this.latencyColor(node))
 
       if (this.selectedNodeId === node.id) {
-        Text('已选')
-          .fontSize(12)
-          .fontColor(this.palette().accent)
+        Text('✓')
+          .fontSize(18)
+          .fontWeight(FontWeight.Bold)
+          .fontColor('#2F5BFF')
           .margin({ left: 10 })
       }
 
@@ -378,7 +391,7 @@ struct Index {
     .padding(14)
     .backgroundColor(this.palette().card)
     .border({ width: 1, color: this.palette().border })
-    .borderRadius(12)
+    .borderRadius(18)
     .onClick(() => {
       this.selectedNodeId = node.id;
       this.persist();
@@ -478,44 +491,138 @@ struct Index {
       .width('100%')
       .padding({ left: 16, right: 16, top: 4, bottom: 12 })
 
-      // ---- 连接状态卡 ----
+      // ---- M 版大圆钮主页卡：深蓝星空渐变 + 圆环电源钮 + 常用节点 ----
       Column() {
+        Row() {
+          Text('C13')
+            .fontSize(13)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#FFFFFF')
+            .textAlign(TextAlign.Center)
+            .width(34)
+            .height(34)
+            .backgroundColor('#E60012')
+            .borderRadius(17)
+          Text('cnm13')
+            .fontSize(19)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#FFFFFF')
+            .margin({ left: 9 })
+            .layoutWeight(1)
+          Text(this.modeLabel(this.proxyMode))
+            .fontSize(14)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#FFFFFF')
+            .padding({ left: 18, right: 18, top: 8, bottom: 8 })
+            .backgroundColor('#2A3468')
+            .borderRadius(999)
+        }
+        .width('100%')
+
+        // 大圆环电源钮：已连接绿环、未连接灰环，点按连接/断开。
+        Stack() {
+          Column()
+            .width(196)
+            .height(196)
+            .borderRadius(98)
+            .border({
+              width: 12,
+              color: this.connectionState === ConnectionState.Connected
+                ? '#12C48B' : '#5A6690',
+            })
+          Column() {
+            Text('⏻')
+              .fontSize(64)
+              .fontColor('#FFFFFF')
+          }
+          .width(150)
+          .height(150)
+          .borderRadius(75)
+          .backgroundColor('#1E2752')
+          .justifyContent(FlexAlign.Center)
+        }
+        .margin({ top: 24, bottom: 16 })
+        .onClick(() => {
+          this.toggleConnection();
+        })
+
         Text(this.connectionState === ConnectionState.Connected ? '已连接'
           : this.connectionState === ConnectionState.Connecting ? '连接中…'
           : '未连接')
-          .fontSize(22)
+          .fontSize(16)
           .fontWeight(FontWeight.Bold)
-          .fontColor(this.palette().textPrimary)
+          .fontColor(this.connectionState === ConnectionState.Connected
+            ? '#12C48B' : '#9AA6C4')
+        Text(this.selectedNode() !== undefined
+          ? this.selectedNode()?.name : '还没有节点')
+          .fontSize(24)
+          .fontWeight(FontWeight.Bold)
+          .fontColor('#FFFFFF')
+          .margin({ top: 6 })
         if (this.selectedNode() !== undefined) {
-          Text('当前节点：' + this.selectedNode()?.name)
+          Text(this.latencyText(this.selectedNode() as NodeConfig) +
+            ' · ' + (this.selectedNode() as NodeConfig).protocol)
             .fontSize(13)
-            .fontColor(this.palette().textSecondary)
-            .margin({ top: 6 })
+            .fontColor('#9AA6C4')
+            .margin({ top: 4 })
         }
-        Button(this.connectionState === ConnectionState.Connected ? '断开' : '连接')
-          .width(180)
-          .height(48)
-          .fontSize(17)
-          .backgroundColor(this.palette().accent)
-          .borderRadius(24)
-          .enabled(!this.busy)
-          .margin({ top: 16 })
-          .onClick(() => {
-            this.toggleConnection();
-          })
         if (this.noticeText.length > 0) {
           Text(this.noticeText)
             .fontSize(12)
-            .fontColor(this.palette().textSecondary)
+            .fontColor('#9AA6C4')
             .textAlign(TextAlign.Center)
             .margin({ top: 10 })
+        }
+
+        // 底部白色常用节点卡：横排节点+延迟，点按选中（真实数据）。
+        if (this.nodes.length > 0) {
+          Scroll() {
+            Row({ space: 6 }) {
+              ForEach(this.nodes.slice(0, 8), (node: NodeConfig) => {
+                Column() {
+                  Text(node.name)
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor('#141A2E')
+                    .maxLines(2)
+                  Text(node.latencyMs >= 0
+                    ? node.latencyMs.toString() : '—')
+                    .fontSize(18)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.latencyColor(node))
+                    .margin({ top: 18 })
+                  Text('ms')
+                    .fontSize(11)
+                    .fontColor('#6B7590')
+                }
+                .width(84)
+                .padding(10)
+                .alignItems(HorizontalAlign.Start)
+                .backgroundColor(this.selectedNodeId === node.id
+                  ? '#E8ECF8' : '#FFFFFF')
+                .borderRadius(16)
+                .onClick(() => {
+                  this.selectedNodeId = node.id;
+                  this.persist();
+                })
+              }, (node: NodeConfig) => node.id)
+            }
+          }
+          .scrollable(ScrollDirection.Horizontal)
+          .width('100%')
+          .padding(12)
+          .backgroundColor('#FFFFFF')
+          .borderRadius(24)
+          .margin({ top: 20 })
         }
       }
       .width('100%')
       .padding(20)
-      .backgroundColor(this.palette().card)
-      .border({ width: 1, color: this.palette().border })
-      .borderRadius(16)
+      .linearGradient({
+        angle: 180,
+        colors: [['#1B2450', 0], ['#101736', 0.55], ['#0B1128', 1]],
+      })
+      .borderRadius(28)
 
       // ---- 四模式 ----
       Row({ space: 8 }) {

@@ -1,9 +1,13 @@
 import 'package:cnm13_core/cnm13_core.dart' as core;
 import 'package:flutter/material.dart';
 
-/// cnm13 四主题（v1.0.0，用户批准 A/B/C/D 全部纳入可切换）：
-/// A minimal 现代极简（亮，大留白细线、黑白+一抹红）；
-/// B proDark 深色专业仪表盘（深蓝灰、数据卡突出）；
+/// cnm13 主题（v1.1.0 M 混搭版，用户 2027-01-01 批准 guo 选的 M 版式）：
+/// M 版式（侧栏+深色状态大卡+节点卡网格/安卓大圆钮/节点分组列表）
+/// 为全主题共用视觉语言；A minimal = M 混搭·浅色（浅蓝灰底、白卡、
+/// 蓝选中、红品牌、绿连接态、大圆角），B proDark = M 混搭·深色
+/// （深蓝星空底、深色大卡、蓝/绿点缀）；system 跟随系统即 M 深/浅。
+/// 不新增主题枚举：旧版/账号同步的 themeStyle 值原样兼容，
+/// C/D 保留原配色但共用 M 版式，四主题切换不坏。
 /// C glass 玻璃拟态（蓝紫渐变背景+半透明毛玻璃卡）；
 /// D playful 圆润活泼（亮，大圆角柔和彩色）；
 /// system 跟随系统（亮=A、深=B）。
@@ -15,6 +19,11 @@ abstract final class AppColors {
   static const Color mint = Color(0xFFE1F2EC);
   static const Color latencyAmber = Color(0xFFD97706);
   static const Color latencyRed = Color(0xFFE60012);
+  // M 混搭版三色：蓝（选中/主操作）、绿（已连接/低延迟）、深蓝（状态大卡/安卓主页）。
+  static const Color mBlue = Color(0xFF2F5BFF);
+  static const Color mGreen = Color(0xFF12C48B);
+  static const Color mNavy = Color(0xFF10182E);
+  static const Color mAmber = Color(0xFFF59E0B);
 }
 
 /// 主题差异化 token：布局密度/圆角/卡片/背景渐变/选中态。
@@ -108,8 +117,8 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
 
 extension AppThemeStyleLabel on core.AppThemeStyle {
   String get label => switch (this) {
-        core.AppThemeStyle.minimal => 'A 现代极简',
-        core.AppThemeStyle.proDark => 'B 深色专业',
+        core.AppThemeStyle.minimal => 'M 混搭·浅色',
+        core.AppThemeStyle.proDark => 'M 混搭·深色',
         core.AppThemeStyle.glass => 'C 玻璃拟态',
         core.AppThemeStyle.playful => 'D 圆润活泼',
         core.AppThemeStyle.system => '跟随系统',
@@ -132,52 +141,64 @@ abstract final class AppTheme {
       of(style).extension<AppThemeTokens>()!;
 
   static ThemeData _minimal() {
+    // M 混搭·浅色：浅蓝灰渐变底 + 白卡 + 蓝选中 + 大圆角。
     const scheme = ColorScheme.light(
-      primary: Color(0xFF111111),
+      primary: AppColors.mBlue,
       onPrimary: Colors.white,
       secondary: AppColors.brandRed,
       onSecondary: Colors.white,
       surface: Colors.white,
-      onSurface: Color(0xFF16181D),
-      onSurfaceVariant: Color(0xFF6B7280),
-      surfaceContainerHighest: Color(0xFFF3F4F6),
-      outline: Color(0xFFE5E7EB),
+      onSurface: Color(0xFF141A2E),
+      onSurfaceVariant: Color(0xFF6B7590),
+      surfaceContainerHighest: Color(0xFFE8ECF8),
+      outline: Color(0xFFDDE3F2),
       error: AppColors.latencyRed,
     );
     return _base(scheme,
-        scaffold: const Color(0xFFFAFAFA),
+        scaffold: const Color(0xFFEEF1FB),
         tokens: const AppThemeTokens(
           style: core.AppThemeStyle.minimal,
-          cardRadius: 10, buttonRadius: 8, pagePadding: 28, cardPadding: 20,
-          sidebarColor: Colors.white,
-          sidebarSelectedColor: Color(0xFF111111),
+          cardRadius: 20, buttonRadius: 999, pagePadding: 24, cardPadding: 20,
+          sidebarColor: Color(0xFFF4F6FD),
+          sidebarSelectedColor: AppColors.mBlue,
           sidebarSelectedForeground: Colors.white,
-          accent: AppColors.connectedGreen,
+          accent: Color(0xFF0A9A6E),
+          backgroundGradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFFE9EDFC), Color(0xFFF6F4FB), Color(0xFFEAF3FF)],
+          ),
         ));
   }
 
   static ThemeData _proDark() {
+    // M 混搭·深色：深蓝星空底 + 深色大卡 + 蓝/绿点缀 + 大圆角。
     const scheme = ColorScheme.dark(
-      primary: Color(0xFF3B82F6),
+      primary: Color(0xFF5B82FF),
       onPrimary: Colors.white,
-      secondary: Color(0xFF34D399),
+      secondary: AppColors.mGreen,
       onSecondary: Color(0xFF06231A),
-      surface: Color(0xFF111827),
-      onSurface: Color(0xFFF3F4F6),
-      onSurfaceVariant: Color(0xFF94A3B8),
-      surfaceContainerHighest: Color(0xFF1E293B),
-      outline: Color(0xFF1F2A3D),
+      surface: Color(0xFF161E33),
+      onSurface: Color(0xFFF2F5FF),
+      onSurfaceVariant: Color(0xFF9AA6C4),
+      surfaceContainerHighest: Color(0xFF232E4D),
+      outline: Color(0xFF263154),
       error: AppColors.brandRedBright,
     );
     return _base(scheme,
-        scaffold: const Color(0xFF0B1120),
+        scaffold: const Color(0xFF0B1122),
         tokens: const AppThemeTokens(
           style: core.AppThemeStyle.proDark,
-          cardRadius: 14, buttonRadius: 10, pagePadding: 20, cardPadding: 16,
-          sidebarColor: Color(0xFF0A0F1C),
-          sidebarSelectedColor: Color(0xFF1E293B),
+          cardRadius: 20, buttonRadius: 999, pagePadding: 20, cardPadding: 18,
+          sidebarColor: Color(0xFF0E1528),
+          sidebarSelectedColor: AppColors.mBlue,
           sidebarSelectedForeground: Colors.white,
-          accent: Color(0xFF34D399),
+          accent: Color(0xFF2EE6A8),
+          backgroundGradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF0B1122), Color(0xFF141C3A), Color(0xFF0E1A2E)],
+          ),
           dataCardEmphasis: true,
         ));
   }
@@ -339,7 +360,7 @@ abstract final class AppTheme {
         thumbColor: const WidgetStatePropertyAll(Colors.white),
         trackColor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.selected)
-              ? tokens.accent
+              ? scheme.primary
               : scheme.surfaceContainerHighest,
         ),
       ),

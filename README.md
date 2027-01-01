@@ -2,19 +2,19 @@
 
 # cnm13
 
-威软科技多核心代理客户端。四端一致（Windows / Android / iOS / 鸿蒙），四主题可切换（v1.0.0）：A 现代极简（亮）/ B 深色专业仪表盘 / C 玻璃拟态蓝紫 / D 圆润活泼（亮）+ 跟随系统（亮=A、深=B），记住选择并随账号同步；旧亮/深设置自动迁移为 A/B。
+威软科技多核心代理客户端。Windows / Android / 鸿蒙三端（iOS 未签名实验版另见 Release）。v1.1.0 起界面为 M 混搭版（桌面 Clash 风侧栏+深色状态大卡+节点卡网格、安卓大圆钮主页、节点页分组列表，红/蓝/绿配色大圆角）；主题可切换：M 混搭·浅色 / M 混搭·深色 / C 玻璃拟态蓝紫 / D 圆润活泼 + 跟随系统（亮=M浅、深=M深），记住选择并随账号同步，旧主题设置原样兼容。
 双核心：开源 [sing-box](https://github.com/SagerNet/sing-box)（GPL-3.0，默认）+
 [Xray-core](https://github.com/XTLS/Xray-core)（MPL-2.0，Windows 第二核心，设置里切换），均保留署名。界面与代码为自有实现，不照搬任何现有客户端。
 
-> 状态：**v1.0.3 最新版**（2026-12-30）。在 v1.0.0 正式版（四主题可切换、真延迟测试、稳定性修复、托盘双击隐藏、TUN 模式、Windows 安装包、个人中心、Xray 双核心、零知识账号同步）基础上，v1.0.1 修托盘保活、v1.0.2 加系统代理恢复保障、v1.0.3 全端换 cnm13 专有红色 C 形标志图标（Windows/安卓已随包发布，鸿蒙/fastlane/iOS 图标文件已同步更新）。Windows 内置 sing-box+Xray 双子进程、Android libbox+VpnService（只有 sing-box）。
+> 状态：**v1.1.0 已发布**（2027-01-01，M 混搭版 UI + 安卓点连接闪退修复），下载链接见下。安卓闪退根因：Android 14+ 前台服务 specialUse 类型缺 FOREGROUND_SERVICE_SPECIAL_USE 权限且 startForeground 未带类型，点连接抛 SecurityException 崩进程；v1.1.0 已补权限/类型并全路径兜底报错（对照 sing-box 官方安卓客户端与 Google ToyVpn 声明），待真机复测。在 v1.0.0 正式版（四主题可切换、真延迟测试、稳定性修复、托盘双击隐藏、TUN 模式、Windows 安装包、个人中心、Xray 双核心、零知识账号同步）基础上，v1.0.1 修托盘保活、v1.0.2 加系统代理恢复保障、v1.0.3 全端换 cnm13 专有红色 C 形标志图标（Windows/安卓已随包发布，鸿蒙/fastlane/iOS 图标文件已同步更新）。Windows 内置 sing-box+Xray 双子进程、Android libbox+VpnService（只有 sing-box）。
 > 真机验证现状（如实）：托盘**单击弹出已由作者真机确认正常**；托盘双击隐藏、关窗进托盘保活、四主题真机效果、真延迟数值、QUIC 阻断后稳定性、TUN、安装包真实安装、新图标显示、系统代理恢复（强杀后重开/连着卸载/一键恢复）**均待真机复测，招募帮测**，反馈请提 GitHub Issue。
 > 鸿蒙「卓易通」兼容说明：卓易通是鸿蒙上的安卓兼容容器，可尝试装 cnm13 安卓 arm64 包；据用户反馈，容器内 VPN 大概率只覆盖容器里的安卓应用，鸿蒙原生应用不走隧道。cnm13 安卓版真机与卓易通均未实测，不要当已验证可用；鸿蒙原生应用需等鸿蒙原生版（待华为开发者账号与 VPN 权限审核）。
 > 帮测反馈欢迎提 Issue；测通或出问题都请说明系统版本、核心（sing-box/Xray）、模式（系统代理/TUN）。
 
-## 界面预览（四主题可切换，v1.0.0）
+## 界面预览（M 混搭版，v1.1.0）
 
-设置页/主页/顶栏菜单均可切换，记住选择并随账号同步；旧亮/深设置自动迁移 A/B。
-下图为设计效果图（非真机截图），节点为示意数据。
+桌面端侧栏+深色状态大卡（真实流量曲线）+节点卡延迟弧环；安卓主页深蓝星空大圆钮+常用节点卡；节点页分组列表。效果图在 `ui-m-hybrid/`（桌面/安卓/节点页深浅各一，代码渲染示意、非真机截图）。
+主题在设置页/主页/顶栏菜单可切换：M 混搭·浅色 / M 混搭·深色 / C 玻璃拟态 / D 圆润活泼 + 跟随系统，记住选择并随账号同步。
 
 | A 现代极简 | B 深色专业 |
 | --- | --- |
@@ -22,13 +22,13 @@
 | **C 玻璃拟态** | **D 圆润活泼** |
 | ![C 玻璃拟态](docs/screenshots/design-C.png) | ![D 圆润活泼](docs/screenshots/design-D.png) |
 
-## 下载（最新版 v1.0.3）
+## 下载（最新版 v1.1.0）
 
 - 最新发布页：https://github.com/weiruankeji2025/cnm13/releases/latest
-- v1.0.3 发布页：https://github.com/weiruankeji2025/cnm13/releases/tag/v1.0.3
-- Windows 安装包：https://github.com/weiruankeji2025/cnm13/releases/download/v1.0.3/cnm13-setup-v1.0.3.exe
-- Windows 绿色包：https://github.com/weiruankeji2025/cnm13/releases/download/v1.0.3/cnm13-windows-x64.zip
-- Android arm64：https://github.com/weiruankeji2025/cnm13/releases/download/v1.0.3/cnm13-android-arm64-v8a.apk （另有 armeabi-v7a / x86_64）
+- v1.1.0 发布页：https://github.com/weiruankeji2025/cnm13/releases/tag/v1.1.0
+- Windows 安装包：https://github.com/weiruankeji2025/cnm13/releases/download/v1.1.0/cnm13-setup-v1.1.0.exe
+- Windows 绿色包：https://github.com/weiruankeji2025/cnm13/releases/download/v1.1.0/cnm13-windows-x64.zip
+- Android arm64：https://github.com/weiruankeji2025/cnm13/releases/download/v1.1.0/cnm13-android-arm64-v8a.apk （另有 armeabi-v7a / x86_64）
 
 > **未签名说明**：SignPath Foundation 免费签名申请已于 2026-12-30 被拒
 > （理由：项目公开信任/可见度信号不足，待知名度提升后可重申），

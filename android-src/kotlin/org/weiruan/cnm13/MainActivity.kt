@@ -1,9 +1,12 @@
 package org.weiruan.cnm13
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
+import android.util.Log
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -12,6 +15,10 @@ import io.flutter.plugin.common.MethodChannel
  * cnm13 主入口：MethodChannel org.weiruan.cnm13/core
  * start(config,nodeName) 先走系统 VPN 授权，批准后启动前台 VpnService；
  * stop 停止核心；status 返回运行状态与最近错误。
+ *
+ * 防御式（2027-01-01 安卓点连接闪退修复）：全路径 try/catch，
+ * 失败经 result.error 回给 Dart 显示可读错误，绝不让异常穿透
+ * MethodChannel/onActivityResult 崩进程；pendingResult 只回复一次。
  */
 class MainActivity : FlutterActivity() {
     private var pendingResult: MethodChannel.Result? = null
@@ -21,49 +28,93 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL = "org.weiruan.cnm13/core"
         private const val VPN_REQUEST_CODE = 13
+        private const val NOTIFICATION_REQUEST_CODE = 14
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
             .setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "start" -> {
-                        val config = call.argument<String>("config")
-                        val node = call.argument<String>("nodeName") ?: ""
-                        if (config.isNullOrEmpty()) {
-                            result.error("BAD_CONFIG", "配置为空", null)
-                            return@setMethodCallHandler
+                try {
+                    when (call.method) {
+                        "start" -> {
+                            val config = call.argument<String>("config")
+                            val node = call.argument<String>("nodeName") ?: ""
+                            if (config.isNullOrEmpty()) {
+                                result.error("BAD_CONFIG", "配置为空", null)
+                                return@setMethodCallHandler
+                            }
+                            requestNotificationPermission()
+                            val prepareIntent = VpnService.prepare(this)
+                            if (prepareIntent != null) {
+                                if (pendingResult != null) {
+                                    result.error(
+                                        "VPN_BUSY",
+                                        "VPN 授权正在进行，请先完成授权弹窗",
+                                        null
+                                    )
+                                    return@setMethodCallHandler
+                                }
+                                pendingResult = result
+                                pendingConfig = config
+                                pendingNode = node
+                                @Suppress("DEPRECATION")
+                                startActivityForResult(
+                                    prepareIntent, VPN_REQUEST_CODE
+                                )
+                            } else {
+                                startVpnService(config, node)
+                                result.success(null)
+                            }
                         }
-                        val prepareIntent = VpnService.prepare(this)
-                        if (prepareIntent != null) {
-                            pendingResult = result
-                            pendingConfig = config
-                            pendingNode = node
-                            @Suppress("DEPRECATION")
-                            startActivityForResult(prepareIntent, VPN_REQUEST_CODE)
-                        } else {
-                            startVpnService(config, node)
+                        "filesDir" -> result.success(filesDir.absolutePath)
+                        "stop" -> {
+                            runCatching {
+                                startService(
+                                    Intent(this, Cnm13VpnService::class.java)
+                                        .setAction(Cnm13VpnService.ACTION_STOP)
+                                )
+                            }.onFailure {
+                                Log.e("cnm13", "stop service failed", it)
+                            }
                             result.success(null)
                         }
-                    }
-                    "filesDir" -> result.success(filesDir.absolutePath)
-                    "stop" -> {
-                        startService(
-                            Intent(this, Cnm13VpnService::class.java)
-                                .setAction(Cnm13VpnService.ACTION_STOP)
+                        "status" -> result.success(
+                            mapOf(
+                                "running" to Cnm13VpnService.running,
+                                "error" to Cnm13VpnService.lastError
+                            )
                         )
-                        result.success(null)
+                        else -> result.notImplemented()
                     }
-                    "status" -> result.success(
-                        mapOf(
-                            "running" to Cnm13VpnService.running,
-                            "error" to Cnm13VpnService.lastError
+                } catch (t: Throwable) {
+                    Log.e("cnm13", "method ${call.method} failed", t)
+                    runCatching {
+                        result.error(
+                            "CORE_START_FAILED",
+                            "核心启动失败：${t.message ?: t.toString()}",
+                            null
                         )
-                    )
-                    else -> result.notImplemented()
+                    }
                 }
             }
+    }
+
+    /** Android 13+ 前台服务通知需要运行时权限；不阻塞连接，
+     *  用户拒绝时服务仍运行、只是通知不显示。 */
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT < 33) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        runCatching {
+            requestPermissions(
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                NOTIFICATION_REQUEST_CODE
+            )
+        }.onFailure { Log.e("cnm13", "request notification failed", it) }
     }
 
     private fun startVpnService(config: String, node: String) {
@@ -82,15 +133,29 @@ class MainActivity : FlutterActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != VPN_REQUEST_CODE) return
+        // 先摘下 pending 再回复，保证只回复一次（重复回复会崩）。
         val result = pendingResult
         val config = pendingConfig
+        val node = pendingNode
         pendingResult = null
         pendingConfig = null
-        if (resultCode == Activity.RESULT_OK && config != null) {
-            startVpnService(config, pendingNode)
-            result?.success(null)
-        } else {
-            result?.error("VPN_DENIED", "用户未批准 VPN 授权", null)
+        pendingNode = ""
+        try {
+            if (resultCode == Activity.RESULT_OK && config != null) {
+                startVpnService(config, node)
+                result?.success(null)
+            } else {
+                result?.error("VPN_DENIED", "用户未批准 VPN 授权", null)
+            }
+        } catch (t: Throwable) {
+            Log.e("cnm13", "start after vpn prepare failed", t)
+            runCatching {
+                result?.error(
+                    "CORE_START_FAILED",
+                    "核心启动失败：${t.message ?: t.toString()}",
+                    null
+                )
+            }
         }
     }
 }

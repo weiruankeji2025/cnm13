@@ -245,6 +245,7 @@ class RealCoreBridge implements CoreBridge {
   }
 
   String? _connectionStatus;
+  String? _androidFilesDir;
   bool? _selfTestOk;
   WindowsSystemProxy? _systemProxy;
 
@@ -449,8 +450,14 @@ class RealCoreBridge implements CoreBridge {
           logLevel: _settings.logLevel,
           // cache.db 放可写配置目录：装 Program Files 时工作目录
           // 可能不可写，DNS/规则集缓存落不了盘会每次重下重解析。
-          cacheFilePath:
-              '${_configDir().path}${Platform.pathSeparator}cache.db',
+          // 安卓 cache.db 必须落在应用 filesDir（HOME/临时目录在安卓
+          // 不可靠、可能不可写致核心起不来）；filesDir 由连接前经
+          // MethodChannel 取得，未取得时不写 path 用 libbox 工作目录。
+          cacheFilePath: Platform.isAndroid
+              ? (_androidFilesDir == null
+                  ? null
+                  : '$_androidFilesDir/cache.db')
+              : '${_configDir().path}${Platform.pathSeparator}cache.db',
         ),
         groups: request?.groups ?? const [],
         activeGroupId: request?.activeGroupId,
@@ -475,7 +482,23 @@ class RealCoreBridge implements CoreBridge {
           'Xray 核心目前只有 Windows 版，安卓请在设置里切换回 sing-box 核心再连接。',
         );
       }
+      // 先拿应用 filesDir 给 cache.db 用；拿不到也不阻塞连接。
+      try {
+        _androidFilesDir =
+            await _channel.invokeMethod<String>('filesDir');
+      } catch (_) {
+        _androidFilesDir = null;
+      }
       final config = _configFor(node, tun: true, request: request);
+      // 安卓 TUN 由 VpnService 管理：interface_name/strict_route 是
+      // 桌面字段，官方 SFA 明确 interface_name 在安卓不可用，去掉
+      // 避免核心校验/建 TUN 失败。
+      for (final inbound in (config['inbounds'] as List? ?? const [])) {
+        if (inbound is Map && inbound['type'] == 'tun') {
+          inbound.remove('interface_name');
+          inbound.remove('strict_route');
+        }
+      }
       try {
         await _channel.invokeMethod('start', {
           'config': jsonEncode(config),
@@ -487,6 +510,25 @@ class RealCoreBridge implements CoreBridge {
         throw CoreException(
           '移动核心未接入（Android libbox/VpnService 或 iOS NetworkExtension 缺失），无法连接。',
         );
+      } catch (e) {
+        throw CoreException('移动核心启动失败：$e');
+      }
+      // 回读原生状态：核心在后台线程启动失败时把真实错误报给用户，
+      // 不假装已连接（失败原因在 VpnService.lastError）。
+      for (var i = 0; i < 15; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        Map<dynamic, dynamic>? status;
+        try {
+          status = await _channel.invokeMapMethod<dynamic, dynamic>('status');
+        } catch (_) {
+          break;
+        }
+        if (status == null) break;
+        final error = status['error'] as String?;
+        if (error != null && error.isNotEmpty) {
+          throw CoreException('移动核心启动失败：$error');
+        }
+        if (status['running'] == true) break;
       }
       _current = node;
       _currentRequest = request;

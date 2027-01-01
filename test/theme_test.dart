@@ -13,11 +13,18 @@ void main() {
     expect(b.brightness, Brightness.dark);
     expect(c.brightness, Brightness.dark);
     expect(d.brightness, Brightness.light);
-    // 圆角/密度区分：A 小圆角大留白、D 大圆角、B 数据卡、C 毛玻璃渐变
-    expect(AppTheme.tokensFor(core.AppThemeStyle.minimal).cardRadius,
-        lessThan(AppTheme.tokensFor(core.AppThemeStyle.playful).cardRadius));
-    expect(AppTheme.tokensFor(core.AppThemeStyle.minimal).pagePadding,
-        greaterThan(AppTheme.tokensFor(core.AppThemeStyle.proDark).pagePadding));
+    // M 混搭版：A=M浅色/B=M深色，大圆角、蓝选中、渐变底；
+    // C 毛玻璃渐变、D 大圆角保留。
+    final mLight = AppTheme.tokensFor(core.AppThemeStyle.minimal);
+    final mDark = AppTheme.tokensFor(core.AppThemeStyle.proDark);
+    expect(mLight.cardRadius, greaterThanOrEqualTo(20));
+    expect(mDark.cardRadius, greaterThanOrEqualTo(20));
+    expect(mLight.sidebarSelectedColor, AppColors.mBlue);
+    expect(mDark.sidebarSelectedColor, AppColors.mBlue);
+    expect(mLight.backgroundGradient, isNotNull);
+    expect(mDark.backgroundGradient, isNotNull);
+    expect(core.AppThemeStyle.minimal.label, 'M 混搭·浅色');
+    expect(core.AppThemeStyle.proDark.label, 'M 混搭·深色');
     expect(AppTheme.tokensFor(core.AppThemeStyle.proDark).dataCardEmphasis,
         isTrue);
     final glass = AppTheme.tokensFor(core.AppThemeStyle.glass);
@@ -28,7 +35,7 @@ void main() {
     }
   });
 
-  test('跟随系统：亮=A、深=B', () {
+  test('跟随系统：亮=M浅色、深=M深色', () {
     expect(AppTheme.of(core.AppThemeStyle.system).brightness,
         Brightness.light);
     expect(
@@ -57,7 +64,8 @@ void main() {
       );
     }));
     expect(find.text('minimal'), findsOneWidget);
-    expect(find.byType(DecoratedBox), findsNothing);
+    // M 浅色带浅蓝灰渐变底，DecoratedBox 存在。
+    expect(find.byType(DecoratedBox), findsOneWidget);
     setOuter(() => style = core.AppThemeStyle.glass);
     await tester.pumpAndSettle();
     expect(find.text('glass'), findsOneWidget);

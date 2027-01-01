@@ -19,6 +19,10 @@ permissions = [
     "android.permission.INTERNET",
     "android.permission.ACCESS_NETWORK_STATE",
     "android.permission.FOREGROUND_SERVICE",
+    # Android 14+：specialUse 类型必须配此权限，否则 startForeground
+    # 抛 SecurityException/MissingForegroundServiceTypeException 闪退
+    # （2027-01-01 用户真机点连接闪退根因，对照官方 SFA/ToyVpn 声明）。
+    "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
     "android.permission.POST_NOTIFICATIONS",
 ]
 for perm in permissions:
@@ -40,7 +44,7 @@ if "Cnm13VpnService" not in text:
             </intent-filter>
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="VPN proxy core" />
+                android:value="vpn" />
         </service>
     </application>"""
     text = text.replace("</application>", service, 1)
