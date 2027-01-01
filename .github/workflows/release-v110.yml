@@ -1,0 +1,48 @@
+name: release-v110
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'build workflow run id'
+        required: true
+        default: '53109944275'
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: 校验版本并下载 CI 产物
+        run: |
+          set -euo pipefail
+          grep -q '^version: 1.1.0' pubspec.yaml
+          test -f dist/v1.1.0/RELEASE-NOTES.md
+          if gh release view v1.1.0 >/dev/null 2>&1; then
+            echo "Release v1.1.0 已存在，跳过"
+            echo "SKIP=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          rm -rf /tmp/art /tmp/dist && mkdir -p /tmp/art /tmp/dist
+          gh run download "${{ inputs.run_id }}" --dir /tmp/art
+          for f in cnm13-windows-x64.zip cnm13-setup-v1.1.0.exe cnm13-setup-v1.1.0.exe.sha256 cnm13-android-arm64-v8a.apk cnm13-android-armeabi-v7a.apk cnm13-android-x86_64.apk; do
+            src=$(find /tmp/art -name "$f" | head -1)
+            test -n "$src"
+            cp "$src" "/tmp/dist/$f"
+          done
+          ls -lh /tmp/dist
+      - name: 创建 Release v1.1.0
+        if: env.SKIP != '1'
+        run: |
+          set -euo pipefail
+          gh release create v1.1.0 /tmp/dist/* \
+            --title "cnm13 v1.1.0 — M混搭版UI+安卓点连接闪退修复（招募帮测）" \
+            --notes-file dist/v1.1.0/RELEASE-NOTES.md \
+            --latest
+          gh release view v1.1.0 --json url,assets
