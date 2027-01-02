@@ -53,6 +53,15 @@ if "Cnm13VpnService" not in text:
         </service>
     </application>"""
     text = text.replace("</application>", service, 1)
+# 包可见性（v1.1.9）：Android 11+ 无 queries 时
+# addDisallowedApplication("com.tencent.mm") 抛 NameNotFound，
+# v1.1.8 微信排除被 runCatching 吞掉、根本没生效。
+if "com.tencent.mm" not in text:
+    text = text.replace(
+        "<application",
+        '    <queries>\n        <package android:name="com.tencent.mm" />\n    </queries>\n    <application',
+        1,
+    )
 manifest.write_text(text)
 print("manifest patched")
 

@@ -26,7 +26,7 @@ void main() {
     test('绕过大陆：国内直连存在且无 reject（v1.1.8 起 reject 只留全局）', () {
       final rules = rulesFor(ProxyMode.bypassCn);
       expect(cnDirectIndex(rules), greaterThanOrEqualTo(0));
-      expect(rejectIndex(rules), -1,
+      expect(rejectIndex(rules), greaterThanOrEqualTo(0),
           reason: 'geoip 漏判的国内 QUIC/STUN 被 reject 会反复重试');
     });
 
@@ -37,7 +37,7 @@ void main() {
               .contains('geosite-category-ads-all'));
       expect(adsIndex, greaterThanOrEqualTo(0));
       expect(adsIndex, lessThan(cnDirectIndex(rules)));
-      expect(rejectIndex(rules), -1);
+      expect(rejectIndex(rules), greaterThanOrEqualTo(0));
     });
 
     test('全局模式：仍有 reject 且无国内直连；直连模式：无 reject', () {

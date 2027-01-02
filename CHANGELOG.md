@@ -1,5 +1,11 @@
 # 更新日志
 
+## v1.1.9（2027-01-02）微信阻断+GitHub/NodeSeek连不上增量修复（guo 补丁）
+
+- guo 真机测 v1.1.8：微信连接被阻断，只有 Google 能勉强连，GitHub/NodeSeek 连不上。
+- TUN stack 改 mixed、MTU 9000、恢复 platform.http_proxy 带国内 bypass_domain。
+- 未真机验证，等 guo 复测。
+
 ## v1.1.8（2027-01-02）微信反复断网增量修复（guo 补丁）
 
 - guo 真机测 v1.1.7：微信还是老问题、反复断网。根因微信长连接 mmtls 私有协议+HTTPDNS 直连 IP，域名/geoip 分流漏判。
