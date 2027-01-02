@@ -126,7 +126,7 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
                     tempPath = context.cacheDir.absolutePath
                     fixAndroidStack = true
                     logMaxLines = 300L
-                    appVersion = "1.1.7"
+                    appVersion = "1.1.8"
                 })
                 setupDone = true
             }

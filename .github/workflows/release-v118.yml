@@ -1,0 +1,71 @@
+name: release-v118
+on:
+  workflow_run:
+    workflows: [build]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  release:
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - name: Guard version 1.1.7 and release not exists
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          grep -q '^version: 1.1.8+32' pubspec.yaml || { echo "not v1.1.8, skip"; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; }
+          if gh release view v1.1.8 -R ${{ github.repository }} >/dev/null 2>&1; then
+            echo "release v1.1.8 already exists, skip"; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          echo "go=true" >> "$GITHUB_OUTPUT"
+      - name: Download artifacts from CI run
+        if: steps.guard.outputs.go == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir -p dl out
+          for name in cnm13-android-arm64-v8a cnm13-android-armeabi-v7a cnm13-android-x86_64 cnm13-windows-setup cnm13-windows-zip; do
+            gh run download ${{ github.event.workflow_run.id }} -R ${{ github.repository }} -n "$name" -D "dl/$name"
+          done
+          find dl -type f | sort
+          cp "$(find dl/cnm13-android-arm64-v8a -name '*.apk' | head -1)" out/cnm13-android-arm64-v8a.apk
+          cp "$(find dl/cnm13-android-armeabi-v7a -name '*.apk' | head -1)" out/cnm13-android-armeabi-v7a.apk
+          cp "$(find dl/cnm13-android-x86_64 -name '*.apk' | head -1)" out/cnm13-android-x86_64.apk
+          cp "$(find dl/cnm13-windows-setup -name '*.exe' | head -1)" out/cnm13-setup-v1.1.8.exe
+          cp "$(find dl/cnm13-windows-zip -name '*.zip' | head -1)" out/cnm13-windows-x64.zip
+          cd out && sha256sum cnm13-setup-v1.1.8.exe > cnm13-setup-v1.1.8.exe.sha256 && ls -lh && cat cnm13-setup-v1.1.8.exe.sha256 && test "$(ls | wc -l)" = "6"
+      - name: Publish release v1.1.8 (Latest, 6 assets)
+        if: steps.guard.outputs.go == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'EOF'
+          ## cnm13 v1.1.8
+
+          > **guo 修复，未真机验证。** guo 真机测 v1.1.7：「微信还是老问题，反复断网」。本版为 guo 增量补丁，尚未真机验证，等 guo 复测，不要当已修好。
+
+          ### 本版要点
+          - 绕过大陆/规则模式 TUN 排除微信（com.tencent.mm）：系统层直连不进 VPN，不依赖域名/IP 分流判定（微信长连接私有协议+直连 IP 必然漏判）。
+          - 安卓移除系统 HTTP 代理下发，四模式统一走 TUN 分流。
+          - QUIC/DoT/STUN reject 只保留全局模式，绕过大陆/规则/直连不拦国内 UDP。
+
+          ### 下载（6 个资产）
+          - Windows 安装包：`cnm13-setup-v1.1.8.exe`（校验文件 `cnm13-setup-v1.1.8.exe.sha256`）
+          - Windows 便携版：`cnm13-windows-x64.zip`
+          - Android arm64-v8a（多数手机）：`cnm13-android-arm64-v8a.apk`
+          - Android armeabi-v7a（32 位旧设备）：`cnm13-android-armeabi-v7a.apk`
+          - Android x86_64（模拟器）：`cnm13-android-x86_64.apk`
+
+          iOS / 鸿蒙为未签名源码/构建，不在本 Release 内。
+          EOF
+          gh release create v1.1.8 out/* -R ${{ github.repository }} --latest --title "cnm13 v1.1.8" --notes-file notes.md
+          gh release view v1.1.8 -R ${{ github.repository }} --json name,tagName,isLatest,assets --jq '{name,tagName,isLatest,assets:[.assets[].name]}'

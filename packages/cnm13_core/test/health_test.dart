@@ -50,17 +50,21 @@ void main() {
   });
 
   group('稳定性配置', () {
-    test('sing-box 默认阻断 QUIC(UDP/443)，直连模式不拦', () {
-      final cfg = generateSingBoxConfig([_node()], 'n1', ProxyMode.bypassCn);
+    test('sing-box 全局阻断 QUIC(UDP/443)，绕过大陆/直连不拦（v1.1.8）', () {
+      final cfg = generateSingBoxConfig([_node()], 'n1', ProxyMode.global);
       final rules = (cfg['route'] as Map)['rules'] as List;
       expect(rules.any((r) => r['action'] == 'reject'), isTrue);
+      final bypass =
+          generateSingBoxConfig([_node()], 'n1', ProxyMode.bypassCn);
+      final bRules = (bypass['route'] as Map)['rules'] as List;
+      expect(bRules.any((r) => r['action'] == 'reject'), isFalse);
       final direct = generateSingBoxConfig([_node()], 'n1', ProxyMode.direct);
       final dRules = (direct['route'] as Map)['rules'] as List;
       expect(dRules.any((r) => r['port'] == 443), isFalse);
     });
 
-    test('Xray 默认阻断 QUIC', () {
-      final cfg = generateXrayConfig([_node()], 'n1', ProxyMode.bypassCn);
+    test('Xray 全局阻断 QUIC，绕过大陆不拦（v1.1.8）', () {
+      final cfg = generateXrayConfig([_node()], 'n1', ProxyMode.global);
       final rules = (cfg['routing'] as Map)['rules'] as List;
       expect(
           rules.any((r) =>

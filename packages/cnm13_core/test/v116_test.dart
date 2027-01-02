@@ -37,9 +37,14 @@ void main() {
           isTrue);
     });
 
-    test('853/udp443/stun 用 logical reject，不用 block 出站', () {
-      final rules =
-          ((tunConfig()['route'] as Map)['rules'] as List).cast<Map>();
+    test('全局模式 853/udp443/stun 用 logical reject（v1.1.8 起绕过大陆不拦）', () {
+      final cfg = generateSingBoxConfig(
+        nodes,
+        nodes.single.id,
+        ProxyMode.global,
+        options: const ConfigOptions(tun: true),
+      );
+      final rules = ((cfg['route'] as Map)['rules'] as List).cast<Map>();
       final reject = rules.firstWhere((r) => r['action'] == 'reject');
       expect(reject['type'], 'logical');
       final sub = (reject['rules'] as List).cast<Map>();
