@@ -167,7 +167,7 @@ Map<String, dynamic> generateXrayConfig(
   // 绕过大陆/规则模式下 geoip/geosite 漏判的国内 QUIC
   // （微信 HTTPDNS 直连 IP 等）被 block 后反复重试；
   // 境外 QUIC 经 final 走代理，节点 UDP 不通应用自回退。
-  if (options.udpEnabled && mode == ProxyMode.global) {
+  if (options.udpEnabled && mode != ProxyMode.direct) {
     rules.add(
         {'type': 'field', 'network': 'udp', 'port': '443', 'outboundTag': 'block'});
   }

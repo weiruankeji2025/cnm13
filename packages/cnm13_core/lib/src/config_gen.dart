@@ -248,7 +248,7 @@ Map<String, dynamic> generateSingBoxConfig(
   // 直连/走代理通，不被一刀切。全局模式保留 reject 防
   // QUIC 绕代理泄漏；直连模式不拦。reject 而非 block：
   // UDP 回 ICMP 不可达，应用立即回退。
-  if (options.udpEnabled && effectiveMode == ProxyMode.global) {
+  if (options.udpEnabled && effectiveMode != ProxyMode.direct) {
     rules.add({
       'type': 'logical',
       'mode': 'or',
