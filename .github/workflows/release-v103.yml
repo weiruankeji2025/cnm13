@@ -1,9 +1,7 @@
 name: release-v103
 
 on:
-  workflow_run:
-    workflows: ["build"]
-    types: [completed]
+  workflow_dispatch:
 
 permissions:
   contents: write

@@ -1,7 +1,6 @@
 name: import-v083
 on:
-  push:
-    paths: ['.github/workflows/import-v083.yml']
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:

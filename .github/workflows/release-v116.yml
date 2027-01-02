@@ -1,7 +1,6 @@
 name: release-v116
 on:
-  push:
-    paths: ['.github/workflows/release-v116.yml']
+  workflow_dispatch:
 permissions:
   contents: write
   actions: read

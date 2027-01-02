@@ -1,7 +1,6 @@
 name: cover-v116
 on:
-  push:
-    paths: ['.github/workflows/cover-v116.yml']
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:

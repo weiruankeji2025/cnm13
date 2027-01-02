@@ -1,7 +1,5 @@
 name: release-v085
 on:
-  push:
-    paths: ['.github/workflows/release-v085.yml']
   workflow_dispatch:
 permissions:
   contents: write

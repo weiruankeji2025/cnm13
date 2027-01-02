@@ -1,7 +1,5 @@
 name: import-v084
 on:
-  push:
-    paths: ['.github/workflows/import-v084.yml']
   workflow_dispatch:
 permissions:
   contents: write

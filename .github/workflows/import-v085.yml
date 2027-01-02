@@ -1,9 +1,5 @@
 name: import-v085
 on:
-  push:
-    paths:
-      - 'cnm13-source-v0.8.5.zip'
-      - '.github/workflows/import-v085.yml'
   workflow_dispatch:
 permissions:
   contents: write

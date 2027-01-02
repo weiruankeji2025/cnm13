@@ -3,9 +3,7 @@ name: release-v102
 # v1.0.2 自动发布：build 工作流在 main 成功后，下载该 run 的产物
 # 创建 Release v1.0.2（已存在则补传资产，避免重复发布）。
 on:
-  workflow_run:
-    workflows: [build]
-    types: [completed]
+  workflow_dispatch:
 
 permissions:
   contents: write

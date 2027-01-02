@@ -2,11 +2,6 @@ name: release-v110
 
 on:
   workflow_dispatch:
-    inputs:
-      run_id:
-        description: 'build workflow run id'
-        required: true
-        default: '53109944275'
 
 permissions:
   contents: write

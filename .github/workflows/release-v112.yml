@@ -1,11 +1,6 @@
 name: release-v112
 on:
   workflow_dispatch:
-    inputs:
-      run_id:
-        description: 'build workflow run id'
-        required: true
-        default: '53134341071'
 permissions:
   contents: write
   actions: read
