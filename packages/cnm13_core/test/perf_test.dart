@@ -88,13 +88,11 @@ void main() {
       }
     });
 
-    test('direct 带 domain_resolver + tcp_fast_open（显式开时）', () {
+    test('direct 为空 outbound（对齐官方，v1.1.11）', () {
       final c = generateSingBoxConfig(nodes, null, ProxyMode.global,
           options: const ConfigOptions(tcpFastOpen: true));
       final direct = outboundByTag(c, 'direct');
-      expect(direct['domain_resolver'],
-          {'server': 'dns-local', 'strategy': 'prefer_ipv4'});
-      expect(direct['tcp_fast_open'], isTrue);
+      expect(direct, {'type': 'direct', 'tag': 'direct'});
     });
 
     test('TCP 节点开 TFO，QUIC 节点不开；都带本地 domain_resolver', () {
