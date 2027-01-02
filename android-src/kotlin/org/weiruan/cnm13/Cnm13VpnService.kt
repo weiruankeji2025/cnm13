@@ -126,7 +126,7 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
                     tempPath = context.cacheDir.absolutePath
                     fixAndroidStack = true
                     logMaxLines = 300L
-                    appVersion = "1.1.10"
+                    appVersion = "1.1.11"
                 })
                 setupDone = true
             }
@@ -536,6 +536,8 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 hasInclude = true
                 runCatching { builder.addAllowedApplication(include.next()) }
             }
+            val lockdown = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q && isLockdownEnabled
+            appendCoreLog("[cnm13] lockdown=$lockdown")
             val exclude = options.excludePackage
             var excludeOk = 0
             var excludeSkip = 0
@@ -547,6 +549,11 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 // 排除根本没生效且无日志。v1.1.10 国内名单多数
                 // 未安装：先查可见性，未装跳过（不算失败），
                 // 已装必须排除成功、失败进诊断日志逐个可见。
+                if (lockdown) {
+                    excludeSkip++
+                    appendCoreLog("[cnm13] lockdown, route by package: $pkg")
+                    continue
+                }
                 val visible = runCatching {
                     packageManager.getPackageInfo(pkg, 0)
                 }.isSuccess
