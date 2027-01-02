@@ -237,17 +237,18 @@ Map<String, dynamic> generateSingBoxConfig(
       ]);
       finalOut = 'proxy';
   }
-  // 853(DoT)+UDP443(QUIC)+STUN reject 必须排在国内直连之后
-  // （v1.1.7）：route rules 首命中即定出口，reject 在前时国内
-  // QUIC 永远到不了 geosite-cn/geoip-cn direct——微信朋友圈
-  // 图片/发图走国内 QUIC 被 reject 后反复拉取、图片不加载
-  // （guo v1.1.6 真机）。官方 client.md 示例把 reject 排在
-  // cn 之前是通用模板；绕过大陆模式下国内流量本就该直连，
-  // reject 只应拦未命中直连的境外 QUIC（强制回退 TCP 走代理，
-  // 防 HTTP/3 绕过系统代理直连被墙长时间空白）、境外 DoT/STUN
-  // 防泄漏。reject 而非 block：UDP 回 ICMP 不可达，应用立即
-  // 回退；block 不回 ICMP 会久等重试。直连模式不拦。
-  if (options.udpEnabled && effectiveMode != ProxyMode.direct) {
+  // 853(DoT)+UDP443(QUIC)+STUN reject 只保留全局模式
+  // （v1.1.8）：v1.1.7 把 reject 移到国内直连之后，仍杀
+  // geoip/geosite 漏判的国内服务 UDP——微信等用 HTTPDNS
+  // 直连 IP、IP 池含港澳/海外节点，漏判的 QUIC/STUN/DoT
+  // 被 reject 后反复重试（guo v1.1.7 真机微信仍反复断网）。
+  // 绕过大陆/规则模式语义是国内直连、境外走代理：境外
+  // QUIC 经 final 走代理 UDP，节点 UDP 不通时应用自行
+  // 回退 TCP，不需要 reject 强制；国内漏判流量至少能
+  // 直连/走代理通，不被一刀切。全局模式保留 reject 防
+  // QUIC 绕代理泄漏；直连模式不拦。reject 而非 block：
+  // UDP 回 ICMP 不可达，应用立即回退。
+  if (options.udpEnabled && effectiveMode == ProxyMode.global) {
     rules.add({
       'type': 'logical',
       'mode': 'or',

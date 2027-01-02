@@ -163,10 +163,11 @@ Map<String, dynamic> generateXrayConfig(
         {'type': 'field', 'ip': ['geoip:cn'], 'outboundTag': 'direct'},
       ]);
   }
-  // QUIC 阻断排在国内直连之后（v1.1.7，同 sing-box 配置）：
-  // 在前会杀国内 QUIC（微信图片等），只拦未命中直连的境外 QUIC
-  // 强制回退 TCP 走代理。
-  if (options.udpEnabled && mode != ProxyMode.direct) {
+  // QUIC 阻断只保留全局模式（v1.1.8，同 sing-box 配置）：
+  // 绕过大陆/规则模式下 geoip/geosite 漏判的国内 QUIC
+  // （微信 HTTPDNS 直连 IP 等）被 block 后反复重试；
+  // 境外 QUIC 经 final 走代理，节点 UDP 不通应用自回退。
+  if (options.udpEnabled && mode == ProxyMode.global) {
     rules.add(
         {'type': 'field', 'network': 'udp', 'port': '443', 'outboundTag': 'block'});
   }
