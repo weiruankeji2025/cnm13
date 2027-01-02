@@ -50,9 +50,9 @@ void main() {
         final dns = c['dns'] as Map;
         expect(dns['final'], 'dns-remote');
         final rules = (dns['rules'] as List).cast<Map>();
-        expect(rules.length, 1);
-        expect(rules.single['rule_set'], ['geosite-cn']);
-        expect(rules.single['server'], 'dns-local');
+        expect(rules.length, 2);
+        expect(rules.last['rule_set'], ['geosite-cn']);
+        expect(rules.last['server'], 'dns-local');
       }
     });
 
