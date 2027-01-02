@@ -43,6 +43,36 @@ enum ProxyMode {
       };
 }
 
+/// 国内应用分应用绕过名单（v1.1.10，绕过大陆/规则模式）：
+/// 对齐 SFA「China apps」思路——国内应用本就应直连，系统层
+/// exclude_package 硬隔离 + route package_name 直连双保险
+/// （厂商 ROM 分应用失效/锁定时后者兜底，见 SFA 文档）。
+/// 新增包名必须同步 android-src/patch_android.py 的
+/// <queries> 名单，否则 Android 11+ 包不可见、排除抛
+/// NameNotFound。未安装的包 openTun 侧跳过并记日志。
+const domesticBypassPackages = <String>[
+  'com.tencent.mm', // 微信
+  'com.tencent.mobileqq', // QQ
+  'com.tencent.tim', // TIM
+  'com.tencent.wework', // 企业微信
+  'com.eg.android.AlipayGphone', // 支付宝
+  'com.taobao.taobao', // 淘宝
+  'com.jingdong.app.mall', // 京东
+  'com.xunmeng.pinduoduo', // 拼多多
+  'com.sankuai.meituan', // 美团
+  'tv.danmaku.bili', // 哔哩哔哩
+  'com.ss.android.ugc.aweme', // 抖音
+  'com.autonavi.minimap', // 高德地图
+  'com.baidu.BaiduMap', // 百度地图
+  'com.netease.cloudmusic', // 网易云音乐
+  'com.sina.weibo', // 微博
+  'com.xingin.xhs', // 小红书
+  'com.zhihu.android', // 知乎
+  'com.MobileTicket', // 12306
+  'com.alibaba.android.rimet', // 钉钉
+  'com.unionpay', // 云闪付
+];
+
 /// 一次连接的完整请求（v0.3.0）：全部节点 + 选中节点 + 策略组/链式/分流设置，
 /// 全部带进 sing-box 配置。connect 不传 request 时退化为旧行为（单节点）。
 class ConnectRequest {
@@ -635,10 +665,36 @@ class RealCoreBridge implements CoreBridge {
               'server_port': _mixedPort,
               if (_mode == ProxyMode.bypassMainland ||
                   _mode == ProxyMode.rule)
+                // bypass 补全腾讯系（v1.1.10）：微信/QQ 的
+                // WebView/X5 守系统代理，servicewechat/
+                // weixinbridge/qpic/qlogo/tenpay 等未列域名
+                // 此前被 CONNECT 拖进 mixed 漏判走代理。
                 'bypass_domain': [
                   '*.cn', 'qq.com', '*.qq.com', 'tencent.com',
                   '*.tencent.com', 'wechat.com', '*.wechat.com',
-                  'gtimg.com', '*.gtimg.com',
+                  'servicewechat.com', '*.servicewechat.com',
+                  'weixinbridge.com', '*.weixinbridge.com',
+                  'wechatpay.cn', '*.wechatpay.cn',
+                  'tenpay.com', '*.tenpay.com',
+                  'gtimg.com', '*.gtimg.com', '*.gtimg.cn',
+                  '*.qpic.cn', '*.qlogo.cn', '*.myqcloud.com',
+                  // 主要国内 .com 域名（v1.1.10）：守系统代理
+                  // 的国内应用对未 bypass 域名发 CONNECT 进
+                  // mixed，国内流量全挤直连出站一条路；bypass
+                  // 后应用直拨、TUN 内仍按规则直连。
+                  'baidu.com', '*.baidu.com', 'taobao.com',
+                  '*.taobao.com', 'tmall.com', '*.tmall.com',
+                  'jd.com', '*.jd.com', 'bilibili.com',
+                  '*.bilibili.com', 'douyin.com', '*.douyin.com',
+                  'meituan.com', '*.meituan.com', 'alipay.com',
+                  '*.alipay.com', '163.com', '*.163.com',
+                  'weibo.com', '*.weibo.com', 'zhihu.com',
+                  '*.zhihu.com', 'xiaohongshu.com',
+                  '*.xiaohongshu.com', 'amap.com', '*.amap.com',
+                  'netease.com', '*.netease.com', 'pinduoduo.com',
+                  '*.pinduoduo.com', 'kuaishou.com',
+                  '*.kuaishou.com', 'iqiyi.com', '*.iqiyi.com',
+                  'youku.com', '*.youku.com',
                 ],
             }
           };
@@ -658,7 +714,29 @@ class RealCoreBridge implements CoreBridge {
           // 包名不存在时 runCatching 忽略。
           if (_mode == ProxyMode.bypassMainland ||
               _mode == ProxyMode.rule) {
-            inbound['exclude_package'] = ['com.tencent.mm'];
+            inbound['exclude_package'] = domesticBypassPackages;
+            // package_name 直连兜底（v1.1.10）：exclude 在
+            // 个别厂商 ROM/始终开启+锁定下失效时，流量进
+            // TUN 后仍按包名直连（SFA 官方文档推荐的锁定
+            // 场景解法）。插在 sniff/hijack-dns 之后、其余
+            // 规则之前；findConnectionOwner 需 <queries>
+            // 包可见性（patch_android.py 同步名单）。
+            final route = config['route'];
+            if (route is Map && route['rules'] is List) {
+              final rules = route['rules'] as List;
+              var insertAt = 0;
+              while (insertAt < rules.length &&
+                  rules[insertAt] is Map &&
+                  ((rules[insertAt] as Map)['action'] == 'sniff' ||
+                      (rules[insertAt] as Map)['action'] ==
+                          'hijack-dns')) {
+                insertAt++;
+              }
+              rules.insert(insertAt, {
+                'package_name': domesticBypassPackages,
+                'outbound': 'direct',
+              });
+            }
           }
           // endpoint_independent_nat 只对 gVisor/mixed 栈有意义，
           // 安卓 system 栈下是 no-op，删掉免误导排障（v1.1.5）。
@@ -1620,6 +1698,31 @@ class RealCoreBridge implements CoreBridge {
     }
     lines.add('• DNS：远程 ${_settings.remoteDnsServer}（经代理）/ '
         '本地 ${_settings.localDnsServer}（国内域名），策略 ${_settings.dnsStrategy}');
+    // 国内直连全链路状态（v1.1.10）：模式/规则集/排除名单，
+    // 规则集释放失败会降级全局、国内流量全走代理，必须可见。
+    lines.add('• 模式：${_mode.label}，规则集：'
+        '${_ruleSetDir != null ? '已加载（$_ruleSetDir）' : '未加载（降级全局，国内也走代理）'}');
+    if (Platform.isAndroid &&
+        (_mode == ProxyMode.bypassMainland || _mode == ProxyMode.rule)) {
+      lines.add('• 国内应用绕过名单：${domesticBypassPackages.length} 个'
+          '（含微信/QQ，exclude+package_name 双保险，逐个结果见核心日志）');
+    }
+    if (connected) {
+      // 国内直连实测：经 mixed 访问国内站，绕过大陆/规则模式
+      // 应命中 direct 出站；失败说明直连/DNS/规则链有问题。
+      try {
+        final req = await _proxyClient
+            .getUrl(Uri.parse('https://www.baidu.com/'));
+        final resp = await req.close().timeout(const Duration(seconds: 8));
+        await resp.drain<void>();
+        lines.add(resp.statusCode < 400
+            ? '✓ 国内直连实测：baidu.com 经本地代理可达（HTTP ${resp.statusCode}）'
+            : '⚠ 国内直连实测：baidu.com HTTP ${resp.statusCode}');
+      } catch (e) {
+        lines.add('✗ 国内直连实测失败：baidu.com 不可达（$e），'
+            '国内直连/DNS/规则链异常');
+      }
+    }
     if (Platform.isAndroid) {
       try {
         final status =

@@ -23,8 +23,8 @@ void main() {
     test('绕过大陆/规则模式无 QUIC/STUN/DoT reject，全局保留、直连无', () {
       // 微信 HTTPDNS 直连 IP、geoip 漏判港澳/海外节点时，
       // reject 会杀其 QUIC/STUN 并反复重试（v1.1.7 真机）。
-      expect(rejectIndex(rulesFor(ProxyMode.bypassCn)), greaterThanOrEqualTo(0));
-      expect(rejectIndex(rulesFor(ProxyMode.rule)), greaterThanOrEqualTo(0));
+      expect(rejectIndex(rulesFor(ProxyMode.bypassCn)), -1);
+      expect(rejectIndex(rulesFor(ProxyMode.rule)), -1);
       expect(rejectIndex(rulesFor(ProxyMode.global)),
           greaterThanOrEqualTo(0));
       expect(rejectIndex(rulesFor(ProxyMode.direct)), -1);
