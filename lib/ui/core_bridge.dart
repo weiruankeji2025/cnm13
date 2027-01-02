@@ -632,7 +632,7 @@ class RealCoreBridge implements CoreBridge {
           // libbox 带 gvisor tag 默认 mixed（system TCP +
           // gVisor UDP），不带才 system，变量不可控。官方
           // 文档 tun.md stack 默认值以 build tag 为准。
-          inbound['stack'] = 'mixed';
+          inbound['stack'] = 'gvisor'; // v1.1.11: mixed 的 system TCP 监听+自身排除致 TUN TCP 回包丢失，gvisor 绕开
           // 安卓 TUN 只给 IPv4 地址/路由（v1.1.7，对齐官方
           // client.md「Basic TUN IPv4 only」示例：inet4 +
           // ipv4_only）。双栈时系统有 ::/0 路由，微信等应用

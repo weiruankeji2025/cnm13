@@ -318,10 +318,10 @@ Map<String, dynamic> generateSingBoxConfig(
           'type': 'udp',
           'tag': 'dns-local',
           'server': options.localDnsServer,
-          // 本地 DNS 必须直连出站：不写 detour 时核心用默认出站，
-          // 安卓 TUN 下可能经 proxy 选择器绕回节点、节点域名解析
-          // 与代理互相等待，表现为已连接但转发不通（v1.1.2）。
-          'detour': 'direct'
+          // 不写 detour：新格式 DNS 默认直连；写 detour:'direct'
+          // 而 direct 是空 outbound，sing-box 1.12+ 报
+          // detour to an empty direct outbound，核心启动失败
+          // （v1.1.11 独立审查确认）。
         },
       ],
       // DNS 分流（绕过大陆/规则模式）：大陆域名走本地 DNS 直连解析
