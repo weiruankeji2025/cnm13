@@ -92,7 +92,7 @@ void main() {
       final c = generateSingBoxConfig(nodes, null, ProxyMode.global,
           options: const ConfigOptions(tcpFastOpen: true));
       final direct = outboundByTag(c, 'direct');
-      expect(direct, {'type': 'direct', 'tag': 'direct'});
+      expect(direct, {'type': 'direct', 'tag': 'direct', 'tcp_fast_open': true});
     });
 
     test('TCP 节点开 TFO，QUIC 节点不开；都带本地 domain_resolver', () {
