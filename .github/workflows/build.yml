@@ -96,6 +96,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p assets/rules
+          for n in geosite-cn geoip-cn geosite-category-ads-all; do base64 -d "assets/rules/$n.srs.b64" > "assets/rules/$n.srs"; done
           echo "cab64a7cbfb5e7a176865506d6843a70da5090f2d1a22ec2ea1318725911e672  assets/rules/geosite-cn.srs" | sha256sum -c -
           echo "d6e50145ad38551756968453daa4477a4b8446870db93d4720fe1a2e5a390592  assets/rules/geoip-cn.srs" | sha256sum -c -
           echo "454f4dbcf11816b496d149a31698c6abbbfb6217a7ae66ad7430794eeb705ab1  assets/rules/geosite-category-ads-all.srs" | sha256sum -c -
@@ -206,6 +207,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force assets/rules | Out-Null
+          foreach ($n in @('geosite-cn','geoip-cn','geosite-category-ads-all')) { [IO.File]::WriteAllBytes("assets/rules/$n.srs", [Convert]::FromBase64String((Get-Content "assets/rules/$n.srs.b64" -Raw))) }
           $expect = @{ 'geosite-cn.srs'='cab64a7cbfb5e7a176865506d6843a70da5090f2d1a22ec2ea1318725911e672'; 'geoip-cn.srs'='d6e50145ad38551756968453daa4477a4b8446870db93d4720fe1a2e5a390592'; 'geosite-category-ads-all.srs'='454f4dbcf11816b496d149a31698c6abbbfb6217a7ae66ad7430794eeb705ab1' }
           foreach ($k in $expect.Keys) { $h=(Get-FileHash "assets/rules/$k" -Algorithm SHA256).Hash.ToLower(); if ($h -ne $expect[$k]) { throw "$k SHA256 mismatch: $h" } }
       - name: 生成 Windows 平台脚手架（保护手写文件）
