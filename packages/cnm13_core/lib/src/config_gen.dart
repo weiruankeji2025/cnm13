@@ -175,9 +175,10 @@ Map<String, dynamic> generateSingBoxConfig(
     {
       'type': 'direct',
       'tag': 'direct',
-      // 直连域名走本地 DNS、优先 IPv4：避免直连流量绕远程 DoH，
-      // 也避免 IPv6 不通时 Happy Eyeballs 拖慢首连。
-      'domain_resolver': _localResolver,
+      // 对齐 SFA 模板的裸 direct（v1.1.10）：域名解析走
+      // route.default_domain_resolver（本地 DNS），不在
+      // direct 上再钉 domain_resolver，避免直连拨号与
+      // dns-local detour 互相等待这一变量类。
       if (options.tcpFastOpen) 'tcp_fast_open': true,
     },
     {'type': 'block', 'tag': 'block'},
@@ -219,6 +220,14 @@ Map<String, dynamic> generateSingBoxConfig(
     case ProxyMode.direct:
       finalOut = 'direct';
     case ProxyMode.bypassCn:
+      // 腾讯系域名硬直连（v1.1.10）：微信/QQ 域名不全在
+      // geosite-cn（如 servicewechat.com/weixinbridge.com），
+      // 漏判即 final 走代理、长连接心跳经节点反复断。域名
+      // 规则对 TUN sniff 与 mixed CONNECT 域名均生效。
+      rules.add({
+        'domain_suffix': _tencentDomainSuffixes,
+        'outbound': 'direct'
+      });
       rules.add({
         'rule_set': ['geosite-cn', 'geoip-cn'],
         'outbound': 'direct'
@@ -229,6 +238,10 @@ Map<String, dynamic> generateSingBoxConfig(
         {
           'rule_set': ['geosite-category-ads-all'],
           'outbound': 'block'
+        },
+        {
+          'domain_suffix': _tencentDomainSuffixes,
+          'outbound': 'direct'
         },
         {
           'rule_set': ['geosite-cn', 'geoip-cn'],
@@ -248,7 +261,12 @@ Map<String, dynamic> generateSingBoxConfig(
   // 直连/走代理通，不被一刀切。全局模式保留 reject 防
   // QUIC 绕代理泄漏；直连模式不拦。reject 而非 block：
   // UDP 回 ICMP 不可达，应用立即回退。
-  if (options.udpEnabled && effectiveMode != ProxyMode.direct) {
+  // v1.1.10：reject 只留全局（恢复 v1.1.8 本意，v1.1.9 改到
+  // 国内直连之后仍杀 geoip/geosite 漏判的国内 UDP：guo 真机
+  // 微信+QQ 均「网络不可用」，腾讯长连接/QUIC/STUN 的 IP 池
+  // 漏判即被 reject 反复重试。绕过大陆/规则模式境外 QUIC 经
+  // final 走代理 UDP，节点 UDP 不通时应用自行回退 TCP。）
+  if (options.udpEnabled && effectiveMode == ProxyMode.global) {
     rules.add({
       'type': 'logical',
       'mode': 'or',
@@ -312,6 +330,13 @@ Map<String, dynamic> generateSingBoxConfig(
       // 且这两种模式不带规则集，dns rules 引了会让核心起不来。
       if (effectiveMode == ProxyMode.bypassCn || effectiveMode == ProxyMode.rule)
         'rules': [
+          // 腾讯系域名本地解析（v1.1.10）：走远程 DoH 会拿到
+          // 港澳/海外节点 IP，geoip 漏判后流量走代理/被拦，
+          // 微信/QQ 表现为网络不可用。本地 DNS 拿国内就近 IP。
+          {
+            'domain_suffix': _tencentDomainSuffixes,
+            'server': 'dns-local'
+          },
           {
             'rule_set': ['geosite-cn'],
             'server': 'dns-local'
@@ -406,6 +431,23 @@ Map<String, dynamic> generateSingBoxConfig(
 
 /// 本地 DNS 解析器（dial/route 共用）：直连解析、优先 IPv4。
 const _localResolver = {'server': 'dns-local', 'strategy': 'prefer_ipv4'};
+
+/// 腾讯系（微信/QQ）域名后缀：绕过大陆/规则模式路由直连 +
+/// 本地 DNS。覆盖长连接、图片、支付、WebView 桥域名。
+const _tencentDomainSuffixes = [
+  'qq.com',
+  'tencent.com',
+  'wechat.com',
+  'servicewechat.com',
+  'weixinbridge.com',
+  'wechatpay.cn',
+  'tenpay.com',
+  'gtimg.com',
+  'gtimg.cn',
+  'qpic.cn',
+  'qlogo.cn',
+  'myqcloud.com',
+];
 
 /// 生效 ALPN：裸 TCP 剥离 h2（见 tls 块注释），其余原样透传。
 List<String> _effectiveAlpn(ProxyNode n) {
