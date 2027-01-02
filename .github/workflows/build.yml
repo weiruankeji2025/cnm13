@@ -92,6 +92,16 @@ jobs:
         with:
           channel: stable
           cache: true
+      - name: 下载内置规则集 .srs（SagerNet 官方，校验 SHA256）
+        shell: bash
+        run: |
+          mkdir -p assets/rules
+          curl -fsSL -o assets/rules/geosite-cn.srs https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs
+          curl -fsSL -o assets/rules/geoip-cn.srs https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs
+          curl -fsSL -o assets/rules/geosite-category-ads-all.srs https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs
+          echo "cab64a7cbfb5e7a176865506d6843a70da5090f2d1a22ec2ea1318725911e672  assets/rules/geosite-cn.srs" | sha256sum -c -
+          echo "d6e50145ad38551756968453daa4477a4b8446870db93d4720fe1a2e5a390592  assets/rules/geoip-cn.srs" | sha256sum -c -
+          echo "454f4dbcf11816b496d149a31698c6abbbfb6217a7ae66ad7430794eeb705ab1  assets/rules/geosite-category-ads-all.srs" | sha256sum -c -
       - name: 生成 Android 平台脚手架（保护手写文件）
         shell: bash
         run: |
@@ -121,6 +131,9 @@ jobs:
           # Android 14+ specialUse 前台服务必须配专用权限，缺失点连接闪退
           grep -q "FOREGROUND_SERVICE_SPECIAL_USE" android/app/src/main/AndroidManifest.xml
           grep -q 'foregroundServiceType="specialUse"' android/app/src/main/AndroidManifest.xml
+          # 国内应用包可见性（v1.1.10）：缺失则 exclude 静默失效
+          grep -q 'com.tencent.mm' android/app/src/main/AndroidManifest.xml
+          grep -q 'com.tencent.mobileqq' android/app/src/main/AndroidManifest.xml
       - run: flutter pub get
       - name: flutter analyze + UI 测试
         run: |
@@ -156,6 +169,10 @@ jobs:
             echo "$libs" | grep -q "^lib/$abi/" || { echo "$dst 缺 lib/$abi/ 原生库"; exit 1; }
             others="$(echo "$libs" | grep -v "^lib/$abi/" || true)"
             test -z "$others" || { echo "$dst 混入其他 ABI: $others"; exit 1; }
+            # v1.1.1 内置规则集必须随包（启动零网络依赖，缺失连接失败）
+            for rs in geosite-cn geoip-cn geosite-category-ads-all; do
+              unzip -l "$dst" | grep -q "assets/rules/$rs.srs.b64" || { echo "$dst 缺内置规则集 $rs.srs"; exit 1; }
+            done
           done
           {
             echo '### Android 分架构 APK 体积'
@@ -188,6 +205,15 @@ jobs:
         with:
           channel: stable
           cache: true
+      - name: 下载内置规则集 .srs（SagerNet 官方，校验 SHA256）
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force assets/rules | Out-Null
+          Invoke-WebRequest 'https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs' -OutFile assets/rules/geosite-cn.srs
+          Invoke-WebRequest 'https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs' -OutFile assets/rules/geoip-cn.srs
+          Invoke-WebRequest 'https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs' -OutFile assets/rules/geosite-category-ads-all.srs
+          $expect = @{ 'geosite-cn.srs'='cab64a7cbfb5e7a176865506d6843a70da5090f2d1a22ec2ea1318725911e672'; 'geoip-cn.srs'='d6e50145ad38551756968453daa4477a4b8446870db93d4720fe1a2e5a390592'; 'geosite-category-ads-all.srs'='454f4dbcf11816b496d149a31698c6abbbfb6217a7ae66ad7430794eeb705ab1' }
+          foreach ($k in $expect.Keys) { $h=(Get-FileHash "assets/rules/$k" -Algorithm SHA256).Hash.ToLower(); if ($h -ne $expect[$k]) { throw "$k SHA256 mismatch: $h" } }
       - name: 生成 Windows 平台脚手架（保护手写文件）
         shell: bash
         run: |
