@@ -203,12 +203,19 @@ void main() {
       expect(routeRules[2]['outbound'], 'block');
       expect(routeRules[3]['ip_cidr'], ['203.0.113.0/24']);
       expect(routeRules[3]['outbound'], 'proxy');
-      // 私网直连与 QUIC 阻断在自定义规则之后，私网排 QUIC 前
-      // （局域网 UDP/443 不该被 QUIC 阻断误杀）；禁用规则不出现。
+      // 私网直连在自定义规则之后；QUIC/DoT/STUN reject 排在国内
+      // 直连之后（v1.1.7，reject 在前会杀微信图片等国内 QUIC），
+      // 私网与国内直连都不被误杀；禁用规则不出现。
       expect(routeRules[4]['ip_is_private'], isTrue);
       expect(routeRules[4]['outbound'], 'direct');
-      expect(routeRules[5]['action'], 'reject');
-      expect(routeRules[5]['type'], 'logical');
+      final cnIndex = routeRules.indexWhere((r) =>
+          r['outbound'] == 'direct' &&
+          (r['rule_set'] as List? ?? const []).contains('geosite-cn'));
+      final rejectIndex =
+          routeRules.indexWhere((r) => r['action'] == 'reject');
+      expect(cnIndex, greaterThan(4));
+      expect(rejectIndex, greaterThan(cnIndex));
+      expect(routeRules[rejectIndex]['type'], 'logical');
       expect(
           routeRules.any((r) =>
               (r['domain_suffix'] as List?)?.contains('disabled.example.com') ??
