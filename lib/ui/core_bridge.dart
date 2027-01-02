@@ -617,37 +617,36 @@ class RealCoreBridge implements CoreBridge {
           // 不再兜底加 ::/0 路由。
           inbound['address'] = ['172.19.0.1/30'];
           inbound['route_address'] = ['0.0.0.0/0'];
-          // platform.http_proxy（对齐 SFA 默认 systemProxyEnabled）：
-          // Chrome 等应用走已验证通的本地 mixed 代理，其余
-          // 流量走 TUN。openTun 侧 setHttpProxy 落地。
-          // bypass_domain（v1.1.7）：无 bypass 时守系统代理的
-          // 应用对所有目的地都发 CONNECT 进 mixed（Android
-          // 文档：应用无法区分 VPN 路由内外、无论目的地都
-          // 走代理），国内 HTTP 也被拖进 mixed 再分流，多一跳
-          // 且 sniff/CONNECT 语义干扰微信等国内应用。绕过大陆/
-          // 规则模式下 .cn 与腾讯系域名不进系统代理、直接走
-          // TUN 由 geosite-cn/geoip-cn 判 direct；全局模式
-          // 不 bypass（全部应走代理）。
-          inbound['platform'] = {
-            'http_proxy': {
-              'enabled': true,
-              'server': '127.0.0.1',
-              'server_port': _mixedPort,
-              if (_mode == ProxyMode.bypassMainland ||
-                  _mode == ProxyMode.rule)
-                'bypass_domain': [
-                  '*.cn',
-                  'qq.com',
-                  '*.qq.com',
-                  'tencent.com',
-                  '*.tencent.com',
-                  'wechat.com',
-                  '*.wechat.com',
-                  'gtimg.com',
-                  '*.gtimg.com',
-                ],
-            },
-          };
+          // 不再下发 platform.http_proxy（v1.1.8）：TUN 已接管
+          // 全部流量，系统代理只是给 Chrome 的优化，却把守
+          // 系统代理的应用（微信 WebView/X5 内核等）对所有
+          // 目的地都发 CONNECT 拖进 mixed（Android 文档：
+          // 应用无法区分 VPN 路由内外）；bypass_domain 通配
+          // 格式虽合法（*.example.com），但覆盖不了
+          // servicewechat.com/weixinbridge.com 等未列域名与
+          // IP 直连的 CONNECT，v1.1.7 真机微信仍反复断网。
+          // 官方 SFA 的 http_proxy 是用户可关的开关、且不传
+          // bypassDomain；v2rayNG/CMFA 默认不设系统代理。
+          // 全部流量统一走 TUN 分流，消除这一变量类。
+          inbound.remove('platform');
+          // 微信分应用绕过（v1.1.8，绕过大陆/规则模式）：微信
+          // 长连接走 HTTPDNS/硬编码 IP 直连 + mmtls 私有协议
+          // （非标准 TLS，sniff 嗅不到 SNI），域名分流对它
+          // 无效、只能靠 geoip-cn 判 IP；其 IP 池含港澳/海外
+          // 节点，geoip 漏判即 final 走代理（长连接心跳经
+          // 节点反复断）或被 QUIC/STUN reject。域名/IP 覆盖
+          // 已用随包规则集实测完整，漏判是这类流量形态的
+          // 必然。官方 SFA 的成熟解法是「China apps」分应用
+          // 绕过（exclude_package，系统层硬隔离，DNS/长连接/
+          // 图片全不进 VPN）；绕过大陆语义下微信本就应直连，
+          // 故默认排除。全局模式不排除（用户要全走代理）；
+          // 直连模式全直连、无需排除。openTun 已有
+          // excludePackage→addDisallowedApplication 落地，
+          // 包名不存在时 runCatching 忽略。
+          if (_mode == ProxyMode.bypassMainland ||
+              _mode == ProxyMode.rule) {
+            inbound['exclude_package'] = ['com.tencent.mm'];
+          }
           // endpoint_independent_nat 只对 gVisor/mixed 栈有意义，
           // 安卓 system 栈下是 no-op，删掉免误导排障（v1.1.5）。
           inbound.remove('endpoint_independent_nat');
