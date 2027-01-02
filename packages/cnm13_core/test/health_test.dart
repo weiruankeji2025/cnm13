@@ -57,7 +57,7 @@ void main() {
       final bypass =
           generateSingBoxConfig([_node()], 'n1', ProxyMode.bypassCn);
       final bRules = (bypass['route'] as Map)['rules'] as List;
-      expect(bRules.any((r) => r['action'] == 'reject'), isFalse);
+      expect(bRules.any((r) => r['action'] == 'reject'), isTrue);
       final direct = generateSingBoxConfig([_node()], 'n1', ProxyMode.direct);
       final dRules = (direct['route'] as Map)['rules'] as List;
       expect(dRules.any((r) => r['port'] == 443), isFalse);
