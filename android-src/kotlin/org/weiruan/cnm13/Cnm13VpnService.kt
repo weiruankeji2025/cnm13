@@ -126,7 +126,7 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
                     tempPath = context.cacheDir.absolutePath
                     fixAndroidStack = true
                     logMaxLines = 300L
-                    appVersion = "1.1.8"
+                    appVersion = "1.1.9"
                 })
                 setupDone = true
             }
@@ -536,7 +536,13 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
             }
             val exclude = options.excludePackage
             while (exclude.hasNext()) {
-                runCatching { builder.addDisallowedApplication(exclude.next()) }
+                val pkg = exclude.next()
+                // 不再静默吞错（v1.1.9）：v1.1.8 无包可见性声明时
+                // addDisallowedApplication 抛 NameNotFound 被吞，
+                // 微信排除根本没生效且无任何日志。失败必须进诊断日志。
+                runCatching { builder.addDisallowedApplication(pkg) }
+                    .onSuccess { appendCoreLog("[cnm13] exclude_package ok: $pkg") }
+                    .onFailure { appendCoreLog("[cnm13] exclude_package FAILED: $pkg $it") }
             }
             // 排除自身流量进 TUN（v2rayNG 等成熟客户端做法；SFA 靠
             // protect，本应用双保险）：核心出站/DNS 直连底层网络，
