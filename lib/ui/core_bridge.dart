@@ -602,7 +602,7 @@ class RealCoreBridge implements CoreBridge {
           // libbox 带 gvisor tag 默认 mixed（system TCP +
           // gVisor UDP），不带才 system，变量不可控。官方
           // 文档 tun.md stack 默认值以 build tag 为准。
-          inbound['stack'] = 'system';
+          inbound['stack'] = 'mixed';
           // 安卓 TUN 只给 IPv4 地址/路由（v1.1.7，对齐官方
           // client.md「Basic TUN IPv4 only」示例：inet4 +
           // ipv4_only）。双栈时系统有 ::/0 路由，微信等应用
@@ -617,7 +617,7 @@ class RealCoreBridge implements CoreBridge {
           // 不再兜底加 ::/0 路由。
           inbound['address'] = ['172.19.0.1/30'];
           inbound['route_address'] = ['0.0.0.0/0'];
-          // 不再下发 platform.http_proxy（v1.1.8）：TUN 已接管
+          // 恢复 platform.http_proxy（v1.1.9 回滚 v1.1.8）：v1.1.8 移除后 Chrome 全走 TUN、github/nodeseek ERR_CONNECTION_ABORTED，v1.1.6/7 经 mixed 已验证通；对齐 SFA 默认 systemProxy。原 v1.1.8 理由：TUN 已接管
           // 全部流量，系统代理只是给 Chrome 的优化，却把守
           // 系统代理的应用（微信 WebView/X5 内核等）对所有
           // 目的地都发 CONNECT 拖进 mixed（Android 文档：
@@ -628,7 +628,20 @@ class RealCoreBridge implements CoreBridge {
           // 官方 SFA 的 http_proxy 是用户可关的开关、且不传
           // bypassDomain；v2rayNG/CMFA 默认不设系统代理。
           // 全部流量统一走 TUN 分流，消除这一变量类。
-          inbound.remove('platform');
+          inbound['platform'] = {
+            'http_proxy': {
+              'enabled': true,
+              'server': '127.0.0.1',
+              'server_port': _mixedPort,
+              if (_mode == ProxyMode.bypassMainland ||
+                  _mode == ProxyMode.rule)
+                'bypass_domain': [
+                  '*.cn', 'qq.com', '*.qq.com', 'tencent.com',
+                  '*.tencent.com', 'wechat.com', '*.wechat.com',
+                  'gtimg.com', '*.gtimg.com',
+                ],
+            }
+          };
           // 微信分应用绕过（v1.1.8，绕过大陆/规则模式）：微信
           // 长连接走 HTTPDNS/硬编码 IP 直连 + mmtls 私有协议
           // （非标准 TLS，sniff 嗅不到 SNI），域名分流对它
@@ -649,12 +662,12 @@ class RealCoreBridge implements CoreBridge {
           }
           // endpoint_independent_nat 只对 gVisor/mixed 栈有意义，
           // 安卓 system 栈下是 no-op，删掉免误导排障（v1.1.5）。
-          inbound.remove('endpoint_independent_nat');
-          // 安卓 TUN MTU 用 1500（桌面配置 9000 是 wintun 巨帧）：
+          inbound['endpoint_independent_nat'] = true;
+          // 安卓 TUN MTU 9000（v1.1.9 对齐 libbox 安卓默认 9000 + mixed 栈；v1.1.6 起钉 system+1500 后 TUN TCP 路径真机不通、靠 http_proxy 掩盖）。原注释：
           // 蜂窝/WiFi 底层 MTU 多为 1500 以下，9000 的 TUN 包在
           // system stack 下靠分片，部分 OEM/运营商网络分片黑洞，
           // 表现为已连接但转发不通/大包全丢。
-          inbound['mtu'] = 1500;
+          inbound['mtu'] = 9000;
         }
       }
       // 安卓 DNS 只回 IPv4（v1.1.5）：prefer_ipv4 仍返回 AAAA，
