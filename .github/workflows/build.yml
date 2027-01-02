@@ -92,13 +92,10 @@ jobs:
         with:
           channel: stable
           cache: true
-      - name: 下载内置规则集 .srs（SagerNet 官方，校验 SHA256）
+      - name: 校验仓库固化规则集 .srs（SHA256，不联网下载）
         shell: bash
         run: |
           mkdir -p assets/rules
-          curl -fsSL -o assets/rules/geosite-cn.srs https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs
-          curl -fsSL -o assets/rules/geoip-cn.srs https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs
-          curl -fsSL -o assets/rules/geosite-category-ads-all.srs https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs
           echo "cab64a7cbfb5e7a176865506d6843a70da5090f2d1a22ec2ea1318725911e672  assets/rules/geosite-cn.srs" | sha256sum -c -
           echo "d6e50145ad38551756968453daa4477a4b8446870db93d4720fe1a2e5a390592  assets/rules/geoip-cn.srs" | sha256sum -c -
           echo "454f4dbcf11816b496d149a31698c6abbbfb6217a7ae66ad7430794eeb705ab1  assets/rules/geosite-category-ads-all.srs" | sha256sum -c -
@@ -205,13 +202,10 @@ jobs:
         with:
           channel: stable
           cache: true
-      - name: 下载内置规则集 .srs（SagerNet 官方，校验 SHA256）
+      - name: 校验仓库固化规则集 .srs（SHA256，不联网下载）
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force assets/rules | Out-Null
-          Invoke-WebRequest 'https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs' -OutFile assets/rules/geosite-cn.srs
-          Invoke-WebRequest 'https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs' -OutFile assets/rules/geoip-cn.srs
-          Invoke-WebRequest 'https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs' -OutFile assets/rules/geosite-category-ads-all.srs
           $expect = @{ 'geosite-cn.srs'='cab64a7cbfb5e7a176865506d6843a70da5090f2d1a22ec2ea1318725911e672'; 'geoip-cn.srs'='d6e50145ad38551756968453daa4477a4b8446870db93d4720fe1a2e5a390592'; 'geosite-category-ads-all.srs'='454f4dbcf11816b496d149a31698c6abbbfb6217a7ae66ad7430794eeb705ab1' }
           foreach ($k in $expect.Keys) { $h=(Get-FileHash "assets/rules/$k" -Algorithm SHA256).Hash.ToLower(); if ($h -ne $expect[$k]) { throw "$k SHA256 mismatch: $h" } }
       - name: 生成 Windows 平台脚手架（保护手写文件）
