@@ -5,7 +5,10 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.VpnService
+import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import android.util.Log
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -68,6 +71,35 @@ class MainActivity : FlutterActivity() {
                             }
                         }
                         "filesDir" -> result.success(filesDir.absolutePath)
+                        // 电池优化豁免（对照 SFA 设置页后台权限卡）：
+                        // 无豁免时 Doze/OEM 后台管理会冻结或杀连接。
+                        "isIgnoringBatteryOptimizations" -> {
+                            val pm = getSystemService(PowerManager::class.java)
+                            result.success(
+                                Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                                    pm.isIgnoringBatteryOptimizations(packageName)
+                            )
+                        }
+                        "requestIgnoreBatteryOptimizations" -> {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                runCatching {
+                                    startActivity(
+                                        Intent(
+                                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                            Uri.parse("package:$packageName")
+                                        )
+                                    )
+                                }.onFailure {
+                                    // 个别 OEM 无此页面：退到电池优化列表
+                                    runCatching {
+                                        startActivity(
+                                            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                        )
+                                    }
+                                }
+                            }
+                            result.success(null)
+                        }
                         "coreLogs" -> result.success(Cnm13VpnService.coreLogs())
                         "stop" -> {
                             // 未运行时不凭空创建服务；启动失败必须回

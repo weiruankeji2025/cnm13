@@ -4,8 +4,10 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.IpPrefix
@@ -17,6 +19,7 @@ import android.net.VpnService
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.PowerManager
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import io.nekohasekai.libbox.BridgeOptions
@@ -64,6 +67,12 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
     private val callbackHandler by lazy {
         Handler(HandlerThread("cnm13-network-callback").apply { start() }.looper)
     }
+    // Doze idle 监听（对照 SFA BoxService）：进 idle 时
+    // commandServer.pause()、退出 wake()，核心定时器/连接
+    // 按系统节电语义暂停恢复，而不是在 Doze 断网期硬重试
+    // 把长连接打死。libbox Pause/Wake 自 sing-box 1.13 起，
+    // 本地锁 1.14.12 可用。
+    private var idleReceiver: BroadcastReceiver? = null
     @Volatile private var lastConfig: String? = null
     @Volatile private var lastNodeName: String = ""
 
@@ -117,7 +126,7 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
                     tempPath = context.cacheDir.absolutePath
                     fixAndroidStack = true
                     logMaxLines = 300L
-                    appVersion = "1.1.6"
+                    appVersion = "1.1.7"
                 })
                 setupDone = true
             }
@@ -149,6 +158,7 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
                         return START_NOT_STICKY
                     }
                     startForegroundCompat(node)
+                    registerIdleReceiver()
                     safeExecute { startCore(config, node, startId, gen) }
                 }
                 ACTION_STOP -> {
@@ -300,11 +310,53 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
     private fun stopCore(startId: Int = -1, gen: Int = -1) {
         if (gen >= 0 && gen != generation) return
+        unregisterIdleReceiver()
         state = "stopping"
         cleanupCore()
         state = "stopped"
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelfCompat(startId)
+    }
+
+    private fun registerIdleReceiver() {
+        if (idleReceiver != null ||
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+        ) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action !=
+                    PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED
+                ) return
+                val idle = getSystemService(PowerManager::class.java)
+                    .isDeviceIdleMode
+                appendCoreLog("[cnm13] device idle=$idle")
+                safeExecute {
+                    runCatching {
+                        if (idle) commandServer?.pause()
+                        else commandServer?.wake()
+                    }
+                }
+            }
+        }
+        runCatching {
+            registerReceiver(
+                receiver,
+                IntentFilter(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
+            )
+            idleReceiver = receiver
+        }
+    }
+
+    private fun unregisterIdleReceiver() {
+        idleReceiver?.let { runCatching { unregisterReceiver(it) } }
+        idleReceiver = null
+    }
+
+    /** 划掉最近任务不拆 VPN（对照 SFA 无 onTaskRemoved 停服逻辑，
+     *  服务与任务解耦）；只记日志供诊断区分「用户划掉」与被杀。 */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        appendCoreLog("[cnm13] onTaskRemoved (keep VPN running)")
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onRevoke() {
@@ -316,6 +368,7 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
     }
 
     override fun onDestroy() {
+        unregisterIdleReceiver()
         destroyed = true
         state = "stopped"
         running = false
@@ -400,14 +453,17 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             builder.setMetered(false)
         }
-        fun addAddresses(it: RoutePrefixIterator) {
+        fun addAddresses(it: RoutePrefixIterator): Int {
+            var count = 0
             while (it.hasNext()) {
                 val p = it.next()
                 builder.addAddress(p.address(), p.prefix())
+                count++
             }
+            return count
         }
-        addAddresses(options.inet4Address)
-        addAddresses(options.inet6Address)
+        val inet4AddressCount = addAddresses(options.inet4Address)
+        val inet6AddressCount = addAddresses(options.inet6Address)
         if (options.autoRoute) {
             // DNS：libbox 给的 dnsServerAddress 可能为空（配置未写
             // dns_address 时），为空时系统无 DNS、网页全挂；兜底
@@ -436,10 +492,17 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
                     }
                     return count
                 }
-                if (addRoutes(options.inet4RouteAddress, false) == 0) {
+                if (addRoutes(options.inet4RouteAddress, false) == 0 &&
+                    inet4AddressCount > 0
+                ) {
                     builder.addRoute("0.0.0.0", 0)
                 }
-                if (addRoutes(options.inet6RouteAddress, false) == 0) {
+                // 无 IPv6 地址时绝不兜底加 ::/0（v1.1.7）：配置
+                // 故意 IPv4-only（防微信 HTTPDNS IPv6 进 TUN
+                // 反复重试），兜底加回 v6 路由等于白改。
+                if (addRoutes(options.inet6RouteAddress, false) == 0 &&
+                    inet6AddressCount > 0
+                ) {
                     builder.addRoute("::", 0)
                 }
                 addRoutes(options.inet4RouteExcludeAddress, true)
@@ -454,10 +517,14 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
                     }
                     return count
                 }
-                if (addRoutes(options.inet4RouteRange) == 0) {
+                if (addRoutes(options.inet4RouteRange) == 0 &&
+                    inet4AddressCount > 0
+                ) {
                     builder.addRoute("0.0.0.0", 0)
                 }
-                if (addRoutes(options.inet6RouteRange) == 0) {
+                if (addRoutes(options.inet6RouteRange) == 0 &&
+                    inet6AddressCount > 0
+                ) {
                     builder.addRoute("::", 0)
                 }
             }

@@ -26,6 +26,9 @@ permissions = [
     # （2027-01-01 用户真机点连接闪退根因，对照官方 SFA/ToyVpn 声明）。
     "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
     "android.permission.POST_NOTIFICATIONS",
+    # 电池优化豁免申请（对照 SFA manifest）：无此权限无法弹
+    # ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS，后台易被冻结/杀。
+    "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
 ]
 for perm in permissions:
     if perm not in text:

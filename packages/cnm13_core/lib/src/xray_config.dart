@@ -138,9 +138,6 @@ Map<String, dynamic> generateXrayConfig(
     {'type': 'field', 'inboundTag': ['api'], 'outboundTag': 'api'},
     if (!options.udpEnabled)
       {'type': 'field', 'network': 'udp', 'outboundTag': 'block'},
-    // 阻断 QUIC 强制浏览器回退 TCP 走代理（同 sing-box 配置理由）。
-    if (options.udpEnabled && mode != ProxyMode.direct)
-      {'type': 'field', 'network': 'udp', 'port': '443', 'outboundTag': 'block'},
     for (final rule in customRules.where((r) => r.enabled))
       _customRule(rule),
     {'type': 'field', 'ip': ['geoip:private'], 'outboundTag': 'direct'},
@@ -165,6 +162,13 @@ Map<String, dynamic> generateXrayConfig(
         {'type': 'field', 'domain': ['geosite:cn'], 'outboundTag': 'direct'},
         {'type': 'field', 'ip': ['geoip:cn'], 'outboundTag': 'direct'},
       ]);
+  }
+  // QUIC 阻断排在国内直连之后（v1.1.7，同 sing-box 配置）：
+  // 在前会杀国内 QUIC（微信图片等），只拦未命中直连的境外 QUIC
+  // 强制回退 TCP 走代理。
+  if (options.udpEnabled && mode != ProxyMode.direct) {
+    rules.add(
+        {'type': 'field', 'network': 'udp', 'port': '443', 'outboundTag': 'block'});
   }
   // 兜底规则：Xray 无 final 字段，靠最后一条全匹配规则定出口。
   final finalTag = mode == ProxyMode.direct

@@ -210,26 +210,7 @@ Map<String, dynamic> generateSingBoxConfig(
     if (!options.udpEnabled) {'network': 'udp', 'outbound': 'block'},
     // 用户自定义规则排在内置规则之前，优先命中。
     for (final rule in customRules.where((r) => r.enabled)) rule.toRouteRule(),
-    // 阻断 QUIC（UDP/443）强制浏览器回退 TCP 走代理：系统代理是
-    // HTTP 代理不承载 UDP，Chrome 的 HTTP/3 会绕过代理直连被墙
-    // 长时间空白加载（google.com 打不开典型症状），成熟客户端
-    // （Clash 系）普遍默认 block quic。直连模式不拦。排在自定义
-    // 规则之后：用户显式指定的域名/IP 分流优先于通用 QUIC 阻断。
     {'ip_is_private': true, 'outbound': 'direct'},
-    // 对齐官方示例：853(DoT)+UDP443(QUIC)+STUN 用 reject
-    // （UDP 回 ICMP 不可达，浏览器立即回退 TCP；block 出站
-    // 不回 ICMP，Chrome HTTP/3 久等重试表现为长时间空白）。
-    if (options.udpEnabled && effectiveMode != ProxyMode.direct)
-      {
-        'type': 'logical',
-        'mode': 'or',
-        'rules': [
-          {'port': 853},
-          {'network': 'udp', 'port': 443},
-          {'protocol': 'stun'},
-        ],
-        'action': 'reject',
-      },
   ];
   String finalOut;
   switch (effectiveMode) {
@@ -255,6 +236,28 @@ Map<String, dynamic> generateSingBoxConfig(
         },
       ]);
       finalOut = 'proxy';
+  }
+  // 853(DoT)+UDP443(QUIC)+STUN reject 必须排在国内直连之后
+  // （v1.1.7）：route rules 首命中即定出口，reject 在前时国内
+  // QUIC 永远到不了 geosite-cn/geoip-cn direct——微信朋友圈
+  // 图片/发图走国内 QUIC 被 reject 后反复拉取、图片不加载
+  // （guo v1.1.6 真机）。官方 client.md 示例把 reject 排在
+  // cn 之前是通用模板；绕过大陆模式下国内流量本就该直连，
+  // reject 只应拦未命中直连的境外 QUIC（强制回退 TCP 走代理，
+  // 防 HTTP/3 绕过系统代理直连被墙长时间空白）、境外 DoT/STUN
+  // 防泄漏。reject 而非 block：UDP 回 ICMP 不可达，应用立即
+  // 回退；block 不回 ICMP 会久等重试。直连模式不拦。
+  if (options.udpEnabled && effectiveMode != ProxyMode.direct) {
+    rules.add({
+      'type': 'logical',
+      'mode': 'or',
+      'rules': [
+        {'port': 853},
+        {'network': 'udp', 'port': 443},
+        {'protocol': 'stun'},
+      ],
+      'action': 'reject',
+    });
   }
 
   return {

@@ -288,6 +288,36 @@ class RealCoreBridge implements CoreBridge {
   bool _trafficStreamUnsupported = false;
   bool _trafficBaselineSet = false;
 
+  /// 安卓 VPN 服务是否还在跑（界面重开恢复已连接状态用）。
+  Future<bool> androidServiceRunning() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final status =
+          await _channel.invokeMapMethod<dynamic, dynamic>('status');
+      return status?['running'] == true || status?['state'] == 'running';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> isIgnoringBatteryOptimizations() async {
+    if (!Platform.isAndroid) return true;
+    try {
+      return await _channel
+              .invokeMethod<bool>('isIgnoringBatteryOptimizations') ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> requestIgnoreBatteryOptimizations() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod('requestIgnoreBatteryOptimizations');
+    } catch (_) {}
+  }
+
   void _resetTraffic() {
     _trafficGen++;
     unawaited(_trafficSub?.cancel());
@@ -573,14 +603,49 @@ class RealCoreBridge implements CoreBridge {
           // gVisor UDP），不带才 system，变量不可控。官方
           // 文档 tun.md stack 默认值以 build tag 为准。
           inbound['stack'] = 'system';
+          // 安卓 TUN 只给 IPv4 地址/路由（v1.1.7，对齐官方
+          // client.md「Basic TUN IPv4 only」示例：inet4 +
+          // ipv4_only）。双栈时系统有 ::/0 路由，微信等应用
+          // 用 HTTPDNS（绕过核心 DNS，ipv4_only 管不到）拿到
+          // IPv6 地址直连 IP 进 TUN，命中 geoip-cn 走 direct，
+          // 底层网络无 IPv6 时出站 no route、应用反复重试
+          // 拉取、朋友圈图片不加载（guo v1.1.6 真机）。去掉
+          // TUN IPv6 后系统无 VPN IPv6 路由，应用立即回退
+          // IPv4；底层真有 IPv6 时 IPv6 流量绕 TUN 直连，
+          // 国内直连本就是最优路径，境外域名经 DNS ipv4_only
+          // 仍走 TUN 代理。openTun 侧同步：无 IPv6 地址时
+          // 不再兜底加 ::/0 路由。
+          inbound['address'] = ['172.19.0.1/30'];
+          inbound['route_address'] = ['0.0.0.0/0'];
           // platform.http_proxy（对齐 SFA 默认 systemProxyEnabled）：
           // Chrome 等应用走已验证通的本地 mixed 代理，其余
           // 流量走 TUN。openTun 侧 setHttpProxy 落地。
+          // bypass_domain（v1.1.7）：无 bypass 时守系统代理的
+          // 应用对所有目的地都发 CONNECT 进 mixed（Android
+          // 文档：应用无法区分 VPN 路由内外、无论目的地都
+          // 走代理），国内 HTTP 也被拖进 mixed 再分流，多一跳
+          // 且 sniff/CONNECT 语义干扰微信等国内应用。绕过大陆/
+          // 规则模式下 .cn 与腾讯系域名不进系统代理、直接走
+          // TUN 由 geosite-cn/geoip-cn 判 direct；全局模式
+          // 不 bypass（全部应走代理）。
           inbound['platform'] = {
             'http_proxy': {
               'enabled': true,
               'server': '127.0.0.1',
               'server_port': _mixedPort,
+              if (_mode == ProxyMode.bypassMainland ||
+                  _mode == ProxyMode.rule)
+                'bypass_domain': [
+                  '*.cn',
+                  'qq.com',
+                  '*.qq.com',
+                  'tencent.com',
+                  '*.tencent.com',
+                  'wechat.com',
+                  '*.wechat.com',
+                  'gtimg.com',
+                  '*.gtimg.com',
+                ],
             },
           };
           // endpoint_independent_nat 只对 gVisor/mixed 栈有意义，

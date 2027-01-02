@@ -1,5 +1,12 @@
 # 更新日志
 
+## v1.1.7（2027-01-02）国内流量干扰+后台不稳定增量修复（guo 补丁）
+
+- guo 真机测 v1.1.6：连接通，但「对大陆连接有干扰，微信反复拉取数据，朋友圈看不到图」「后台连接不稳定」。
+- 安卓 TUN 改 IPv4-only（防微信 HTTPDNS 拿 IPv6 地址进 TUN、命中国内直连后无路反复重试）；QUIC/DoT/STUN reject 移到国内直连之后（sing-box 与 Xray 同改），不再杀微信图片等国内 QUIC；系统 HTTP 代理在绕过大陆/规则模式加国内 bypass_domain（.cn 与腾讯系不进代理）。
+- 后台稳定：Activity dispose 不再误拆 VPN、重开界面恢复已连接状态；设置页加「后台运行（电池优化）」豁免入口；Doze idle 时核心 pause、退出 wake；后台停 Dart 定时器/探活/流量轮询，回前台恢复复探。
+- 未编译、未真机验证（CI 首次编译），等 guo 复测。装后请到「设置 → 后台运行（电池优化）」点一下允许；华为/荣耀另在系统应用启动管理里设手动管理并允许后台活动。
+
 ## v1.1.6（2027-01-02）对齐官方 SFA/sing-box 增量修复（guo 补丁）
 
 - 去 setUnderlyingNetworks、默认接口同步预置立即上报、expensive/constrained 恒 false、onLost 报空不猜替补；getInterfaces 对齐 SFA 全字段（type/dns/gateway/metered/flags）；findConnectionOwner 真实现；openTun DNS 按 dnsMode、系统 HTTP 代理带 bypass。

@@ -151,6 +151,8 @@ class _HomePageState extends State<HomePage> {
   );
   WindowsTrayHotkey? _tray;
   AppLifecycleListener? _lifecycleListener;
+  bool _appInBackground = false;
+  bool? _batteryIgnored;
   bool _trayBalloonShown = false;
   bool _exiting = false;
 
@@ -187,11 +189,34 @@ class _HomePageState extends State<HomePage> {
     // 关窗拦截：设置开启且托盘就绪时最小化到托盘，否则断开+落盘后退出。
     _lifecycleListener = AppLifecycleListener(
       onExitRequested: _onExitRequested,
+      // 后台停 1 秒 tick/探活/流量轮询：Flutter 引擎在后台继续
+      // 每秒唤醒+每 20 秒探活，只会招 OEM 后台冻结/杀进程，
+      // 探活结果在 Doze 下也不可信。回前台恢复并立即复探。
+      onPause: () {
+        _appInBackground = true;
+        _timer?.cancel();
+      },
+      onHide: () {
+        _appInBackground = true;
+        _timer?.cancel();
+      },
+      onResume: () {
+        _appInBackground = false;
+        _syncTimer();
+        if (_connected) unawaited(_probeHealth());
+        unawaited(_refreshBatteryIgnored());
+      },
+      onShow: () {
+        _appInBackground = false;
+        _syncTimer();
+      },
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_accountSync.load());
       unawaited(_initTray());
       _autoUpdateDueSubscriptions();
+      unawaited(_restoreAndroidServiceState());
+      unawaited(_refreshBatteryIgnored());
       if (_state.settings.checkUpdateOnStart) _checkUpdate(silent: true);
     });
     if (widget.storage.recoveredFromLegacy) {
@@ -393,6 +418,28 @@ class _HomePageState extends State<HomePage> {
     _nodes = _withDisplayNames(_nodes);
   }
 
+  /// 安卓服务独立于 Activity 存活：重开界面时若 VPN 服务还在跑，
+  /// UI 必须显示已连接（旧版恒 false，用户以为断了去重连，
+  /// 反而把好连接拆了重建）。
+  Future<void> _restoreAndroidServiceState() async {
+    final bridge = _bridge;
+    if (!Platform.isAndroid || bridge is! RealCoreBridge) return;
+    final running = await bridge.androidServiceRunning();
+    if (!mounted || !running || _connected) return;
+    setState(() => _connected = true);
+    _syncTimer();
+    unawaited(_probeHealth());
+  }
+
+  Future<void> _refreshBatteryIgnored() async {
+    final bridge = _bridge;
+    if (!Platform.isAndroid || bridge is! RealCoreBridge) return;
+    final ignored = await bridge.isIgnoringBatteryOptimizations();
+    if (mounted && ignored != _batteryIgnored) {
+      setState(() => _batteryIgnored = ignored);
+    }
+  }
+
   /// 到期订阅自动更新（设置了间隔且到期才拉，失败静默下次再试）。
   Future<void> _autoUpdateDueSubscriptions() async {
     for (final sub in _state.subscriptions) {
@@ -404,7 +451,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _checkUpdate({bool silent = false}) async {
-    final result = await _bridge.checkUpdate('1.1.6');
+    final result = await _bridge.checkUpdate('1.1.7');
     if (!mounted) return;
     if (result == null) {
       if (!silent) _showMessage('已是最新版（或检查更新失败，网络不通时稍后再试）');
@@ -605,7 +652,11 @@ class _HomePageState extends State<HomePage> {
     _lifecycleListener?.dispose();
     _tray?.shutdown();
     _accountSync.dispose();
-    if (_connected) _bridge.disconnect();
+    // 安卓 VPN 在独立前台服务里跑（对照 SFA：服务与 Activity
+    // 生命周期解耦）。后台 Activity 被系统回收/划掉任务时
+    // dispose 误拆 VPN，正是「后台连接不稳定」主因之一；
+    // 安卓只由用户点断开或系统撤销时停。桌面端保持原行为。
+    if (_connected && !Platform.isAndroid) _bridge.disconnect();
     super.dispose();
   }
 
@@ -615,7 +666,7 @@ class _HomePageState extends State<HomePage> {
   void _syncTimer() {
     _syncTray(); // 连接/断开/重连后同步托盘菜单与提示文字
     _timer?.cancel();
-    if (!_connected) return;
+    if (!_connected || _appInBackground) return;
     _connectedSince ??= DateTime.now();
     _tickCount = 0;
     unawaited(_pollTraffic());
@@ -985,7 +1036,7 @@ class _HomePageState extends State<HomePage> {
                         ),
                       ),
                       Text(
-                        'v1.1.6',
+                        'v1.1.7',
                         style: TextStyle(
                             fontSize: 11, color: scheme.onSurfaceVariant),
                       ),
@@ -3833,6 +3884,32 @@ class _HomePageState extends State<HomePage> {
         controller: _accountSync,
         onOpenProfile: () => setState(() => _section = _Section.profile),
       ),
+      if (Platform.isAndroid) ...[
+        const SizedBox(height: 12),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.battery_saver_outlined),
+            title: const Text('后台运行（电池优化）'),
+            subtitle: Text(
+              _batteryIgnored == true
+                  ? '已允许后台运行，锁屏/切后台连接更稳'
+                  : '未放行：系统可能在后台冻结或杀掉连接，点此允许',
+              style: const TextStyle(fontSize: 12),
+            ),
+            trailing: _batteryIgnored == true
+                ? const Icon(Icons.check_circle_outline)
+                : const Icon(Icons.chevron_right),
+            onTap: () async {
+              final bridge = _bridge;
+              if (bridge is RealCoreBridge) {
+                await bridge.requestIgnoreBatteryOptimizations();
+                await Future<void>.delayed(const Duration(seconds: 1));
+                await _refreshBatteryIgnored();
+              }
+            },
+          ),
+        ),
+      ],
       const SizedBox(height: 12),
       Card(
         child: Padding(
@@ -4144,7 +4221,7 @@ class _HomePageState extends State<HomePage> {
               }),
               ListTile(
                 title: const Text('立即检查更新'),
-                subtitle: const Text('当前 v1.1.6'),
+                subtitle: const Text('当前 v1.1.7'),
                 trailing: const Icon(Icons.system_update_outlined),
                 onTap: () => _checkUpdate(),
               ),
@@ -4262,7 +4339,7 @@ class _HomePageState extends State<HomePage> {
               ),
               const SizedBox(height: 8),
               Text(
-                'cnm13 v1.1.6 · 威软科技多核心代理客户端\n'
+                'cnm13 v1.1.7 · 威软科技多核心代理客户端\n'
                 '核心 sing-box（GPL-3.0）+ Xray-core（MPL-2.0，Windows）\n'
                 '不内置节点、不卖节点，请自备订阅或节点链接。',
                 style: TextStyle(
