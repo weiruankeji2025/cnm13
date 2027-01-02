@@ -212,7 +212,7 @@ void main() {
           r['outbound'] == 'direct' &&
           (r['rule_set'] as List? ?? const []).contains('geosite-cn'));
       expect(cnIndex, greaterThan(4));
-      expect(routeRules.indexWhere((r) => r['action'] == 'reject'), greaterThanOrEqualTo(0));
+      expect(routeRules.indexWhere((r) => r['action'] == 'reject'), -1);
       expect(
           routeRules.any((r) =>
               (r['domain_suffix'] as List?)?.contains('disabled.example.com') ??
