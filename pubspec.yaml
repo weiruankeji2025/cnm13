@@ -1,7 +1,7 @@
 name: cnm13
 description: "cnm13 — 威软科技多核心代理客户端"
 publish_to: "none"
-version: 1.1.7+31
+version: 1.1.8+32
 
 environment:
   sdk: ^3.5.0

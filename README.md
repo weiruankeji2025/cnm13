@@ -6,7 +6,7 @@
 双核心：开源 [sing-box](https://github.com/SagerNet/sing-box)（GPL-3.0，默认）+
 [Xray-core](https://github.com/XTLS/Xray-core)（MPL-2.0，Windows 第二核心，设置里切换），均保留署名。界面与代码为自有实现，不照搬任何现有客户端。
 
-> 状态：**v1.1.7**（2027-01-02，guo 真机测 v1.1.6 连接通但对大陆连接有干扰、微信反复拉取朋友圈看不到图、后台连接不稳定，增量修复：安卓 TUN 改 IPv4-only 防微信 HTTPDNS IPv6 进 TUN 反复重试、QUIC/DoT/STUN reject 移到国内直连之后不再杀国内 QUIC、系统 HTTP 代理加国内 bypass_domain；Activity dispose 不再误拆 VPN、设置页加电池优化豁免入口、Doze idle 时核心 pause/wake、后台停 Dart 定时器探活。未真机验证，等 guo 复测；v1.1.6 guo 增量修复对齐官方 SFA/sing-box：去 setUnderlyingNetworks、默认接口同步预置上报、getInterfaces 全字段、findConnectionOwner、platform.http_proxy、stack 钉 system、sniff/DNS hijack、QUIC/DoT/STUN reject、tun 不写 dns_mode/dns_address；v1.1.5 guo 真机测 v1.1.4 真连通 187ms、刚打开 github 后一秒断增量修复：默认接口通知风暴去重、安卓探活失败只提示不自动拆 VPN、selector 先回读一致不 PUT、安卓 DNS ipv4_only、onLost 先找替补接口、selector/urltest 不打断存量连接；v1.1.4 两节点不通修复：头号根因 getInterfaces 未填 flags、核心可用接口列表恒空致 auto_detect_interface 出站绑定不到接口，现填 IFF_UP|IFF_RUNNING 且只暴露有 INTERNET 的物理接口；另加核心日志回传诊断页、连接后 selector 强制指向所选节点并回读校验、安卓日志至少 info、DoH 显式 SNI/Host、裸 TCP 剥离 ALPN h2、trojan/Reality 强制 TLS、SS plugin 解析与 outbound、Clash/VMess/sing-box 解析补字段、策略组选中失效回退全局选中；v1.1.3 安卓全链路审查修复；v1.1.2 TUN 默认路由/DNS 兜底；v1.1.1 规则集内置；v1.1.0 M 混搭版 UI + 安卓闪退修复），下载链接见下。安卓闪退根因：Android 14+ 前台服务 specialUse 类型缺 FOREGROUND_SERVICE_SPECIAL_USE 权限且 startForeground 未带类型，点连接抛 SecurityException 崩进程；v1.1.0 已补权限/类型并全路径兜底报错（对照 sing-box 官方安卓客户端与 Google ToyVpn 声明），待真机复测。在 v1.0.0 正式版（四主题可切换、真延迟测试、稳定性修复、托盘双击隐藏、TUN 模式、Windows 安装包、个人中心、Xray 双核心、零知识账号同步）基础上，v1.0.1 修托盘保活、v1.0.2 加系统代理恢复保障、v1.0.3 全端换 cnm13 专有红色 C 形标志图标（Windows/安卓已随包发布，鸿蒙/fastlane/iOS 图标文件已同步更新）。Windows 内置 sing-box+Xray 双子进程、Android libbox+VpnService（只有 sing-box）。
+> 状态：**v1.1.8**（2027-01-02，guo 真机测 v1.1.7 微信还是反复断网，增量修复：绕过大陆/规则模式 TUN 排除微信包名 com.tencent.mm 系统层直连、安卓移除 platform.http_proxy、reject/QUIC block 只保留全局模式。未真机验证，等 guo 复测；v1.1.7 guo 真机测 v1.1.6 连接通但对大陆连接有干扰、微信反复拉取朋友圈看不到图、后台连接不稳定，增量修复：安卓 TUN 改 IPv4-only 防微信 HTTPDNS IPv6 进 TUN 反复重试、QUIC/DoT/STUN reject 移到国内直连之后不再杀国内 QUIC、系统 HTTP 代理加国内 bypass_domain；Activity dispose 不再误拆 VPN、设置页加电池优化豁免入口、Doze idle 时核心 pause/wake、后台停 Dart 定时器探活。未真机验证，等 guo 复测；v1.1.6 guo 增量修复对齐官方 SFA/sing-box：去 setUnderlyingNetworks、默认接口同步预置上报、getInterfaces 全字段、findConnectionOwner、platform.http_proxy、stack 钉 system、sniff/DNS hijack、QUIC/DoT/STUN reject、tun 不写 dns_mode/dns_address；v1.1.5 guo 真机测 v1.1.4 真连通 187ms、刚打开 github 后一秒断增量修复：默认接口通知风暴去重、安卓探活失败只提示不自动拆 VPN、selector 先回读一致不 PUT、安卓 DNS ipv4_only、onLost 先找替补接口、selector/urltest 不打断存量连接；v1.1.4 两节点不通修复：头号根因 getInterfaces 未填 flags、核心可用接口列表恒空致 auto_detect_interface 出站绑定不到接口，现填 IFF_UP|IFF_RUNNING 且只暴露有 INTERNET 的物理接口；另加核心日志回传诊断页、连接后 selector 强制指向所选节点并回读校验、安卓日志至少 info、DoH 显式 SNI/Host、裸 TCP 剥离 ALPN h2、trojan/Reality 强制 TLS、SS plugin 解析与 outbound、Clash/VMess/sing-box 解析补字段、策略组选中失效回退全局选中；v1.1.3 安卓全链路审查修复；v1.1.2 TUN 默认路由/DNS 兜底；v1.1.1 规则集内置；v1.1.0 M 混搭版 UI + 安卓闪退修复），下载链接见下。安卓闪退根因：Android 14+ 前台服务 specialUse 类型缺 FOREGROUND_SERVICE_SPECIAL_USE 权限且 startForeground 未带类型，点连接抛 SecurityException 崩进程；v1.1.0 已补权限/类型并全路径兜底报错（对照 sing-box 官方安卓客户端与 Google ToyVpn 声明），待真机复测。在 v1.0.0 正式版（四主题可切换、真延迟测试、稳定性修复、托盘双击隐藏、TUN 模式、Windows 安装包、个人中心、Xray 双核心、零知识账号同步）基础上，v1.0.1 修托盘保活、v1.0.2 加系统代理恢复保障、v1.0.3 全端换 cnm13 专有红色 C 形标志图标（Windows/安卓已随包发布，鸿蒙/fastlane/iOS 图标文件已同步更新）。Windows 内置 sing-box+Xray 双子进程、Android libbox+VpnService（只有 sing-box）。
 > 真机验证现状（如实）：托盘**单击弹出已由作者真机确认正常**；托盘双击隐藏、关窗进托盘保活、四主题真机效果、真延迟数值、QUIC 阻断后稳定性、TUN、安装包真实安装、新图标显示、系统代理恢复（强杀后重开/连着卸载/一键恢复）**均待真机复测，招募帮测**，反馈请提 GitHub Issue。
 > 鸿蒙「卓易通」兼容说明：卓易通是鸿蒙上的安卓兼容容器，可尝试装 cnm13 安卓 arm64 包；据用户反馈，容器内 VPN 大概率只覆盖容器里的安卓应用，鸿蒙原生应用不走隧道。cnm13 安卓版真机与卓易通均未实测，不要当已验证可用；鸿蒙原生应用需等鸿蒙原生版（待华为开发者账号与 VPN 权限审核）。
 > 帮测反馈欢迎提 Issue；测通或出问题都请说明系统版本、核心（sing-box/Xray）、模式（系统代理/TUN）。
@@ -22,13 +22,13 @@
 | **C 玻璃拟态** | **D 圆润活泼** |
 | ![C 玻璃拟态](docs/screenshots/design-C.png) | ![D 圆润活泼](docs/screenshots/design-D.png) |
 
-## 下载（最新版 v1.1.7）
+## 下载（最新版 v1.1.8）
 
 - 最新发布页：https://github.com/weiruankeji2025/cnm13/releases/latest
-- v1.1.7 发布页：https://github.com/weiruankeji2025/cnm13/releases/tag/v1.1.7
-- Windows 安装包：https://github.com/weiruankeji2025/cnm13/releases/download/v1.1.7/cnm13-setup-v1.1.7.exe
-- Windows 绿色包：https://github.com/weiruankeji2025/cnm13/releases/download/v1.1.7/cnm13-windows-x64.zip
-- Android arm64：https://github.com/weiruankeji2025/cnm13/releases/download/v1.1.7/cnm13-android-arm64-v8a.apk （另有 armeabi-v7a / x86_64）
+- v1.1.8 发布页：https://github.com/weiruankeji2025/cnm13/releases/tag/v1.1.8
+- Windows 安装包：https://github.com/weiruankeji2025/cnm13/releases/download/v1.1.8/cnm13-setup-v1.1.8.exe
+- Windows 绿色包：https://github.com/weiruankeji2025/cnm13/releases/download/v1.1.8/cnm13-windows-x64.zip
+- Android arm64：https://github.com/weiruankeji2025/cnm13/releases/download/v1.1.8/cnm13-android-arm64-v8a.apk （另有 armeabi-v7a / x86_64）
 
 > **未签名说明**：SignPath Foundation 免费签名申请已于 2026-12-30 被拒
 > （理由：项目公开信任/可见度信号不足，待知名度提升后可重申），
