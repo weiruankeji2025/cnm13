@@ -53,15 +53,39 @@ if "Cnm13VpnService" not in text:
         </service>
     </application>"""
     text = text.replace("</application>", service, 1)
-# 包可见性（v1.1.9）：Android 11+ 无 queries 时
-# addDisallowedApplication("com.tencent.mm") 抛 NameNotFound，
-# v1.1.8 微信排除被 runCatching 吞掉、根本没生效。
-if "com.tencent.mm" not in text:
-    text = text.replace(
-        "<application",
-        '    <queries>\n        <package android:name="com.tencent.mm" />\n    </queries>\n    <application',
-        1,
-    )
+# 包可见性（v1.1.9 微信、v1.1.10 国内应用名单）：Android 11+
+# 无 queries 时 addDisallowedApplication 抛 NameNotFound，
+# 排除静默失效；package_name 路由规则的 findConnectionOwner
+# 同样需要包可见性。名单必须与 lib/ui/core_bridge.dart 的
+# domesticBypassPackages 同步。
+DOMESTIC_BYPASS_PACKAGES = [
+    "com.tencent.mm",
+    "com.tencent.mobileqq",
+    "com.tencent.tim",
+    "com.tencent.wework",
+    "com.eg.android.AlipayGphone",
+    "com.taobao.taobao",
+    "com.jingdong.app.mall",
+    "com.xunmeng.pinduoduo",
+    "com.sankuai.meituan",
+    "tv.danmaku.bili",
+    "com.ss.android.ugc.aweme",
+    "com.autonavi.minimap",
+    "com.baidu.BaiduMap",
+    "com.netease.cloudmusic",
+    "com.sina.weibo",
+    "com.xingin.xhs",
+    "com.zhihu.android",
+    "com.MobileTicket",
+    "com.alibaba.android.rimet",
+    "com.unionpay",
+]
+missing = [pkg for pkg in DOMESTIC_BYPASS_PACKAGES if pkg not in text]
+if missing:
+    queries = "    <queries>\n" + "".join(
+        f'        <package android:name="{pkg}" />\n' for pkg in missing
+    ) + "    </queries>\n    <application"
+    text = text.replace("<application", queries, 1)
 manifest.write_text(text)
 print("manifest patched")
 
