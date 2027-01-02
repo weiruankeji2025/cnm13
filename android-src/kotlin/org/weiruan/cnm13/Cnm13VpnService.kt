@@ -126,7 +126,7 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
                     tempPath = context.cacheDir.absolutePath
                     fixAndroidStack = true
                     logMaxLines = 300L
-                    appVersion = "1.1.9"
+                    appVersion = "1.1.10"
                 })
                 setupDone = true
             }
@@ -474,7 +474,9 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
             if (options.dnsMode?.value != "disabled") {
                 val dns = options.dnsServerAddress
                 while (dns.hasNext()) {
-                    builder.addDnsServer(dns.next())
+                    val server = dns.next()
+                    builder.addDnsServer(server)
+                    appendCoreLog("[cnm13] tun dns server: $server")
                 }
             }
             // 路由：对照 SFA openTun——routeAddress 为空时必须兜底
@@ -535,15 +537,39 @@ class Cnm13VpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 runCatching { builder.addAllowedApplication(include.next()) }
             }
             val exclude = options.excludePackage
+            var excludeOk = 0
+            var excludeSkip = 0
+            var excludeFail = 0
             while (exclude.hasNext()) {
                 val pkg = exclude.next()
-                // 不再静默吞错（v1.1.9）：v1.1.8 无包可见性声明时
+                // 不再静默吞错（v1.1.9）：无包可见性声明时
                 // addDisallowedApplication 抛 NameNotFound 被吞，
-                // 微信排除根本没生效且无任何日志。失败必须进诊断日志。
+                // 排除根本没生效且无日志。v1.1.10 国内名单多数
+                // 未安装：先查可见性，未装跳过（不算失败），
+                // 已装必须排除成功、失败进诊断日志逐个可见。
+                val visible = runCatching {
+                    packageManager.getPackageInfo(pkg, 0)
+                }.isSuccess
+                if (!visible) {
+                    excludeSkip++
+                    appendCoreLog("[cnm13] exclude_package skip (not installed/invisible): $pkg")
+                    continue
+                }
                 runCatching { builder.addDisallowedApplication(pkg) }
-                    .onSuccess { appendCoreLog("[cnm13] exclude_package ok: $pkg") }
-                    .onFailure { appendCoreLog("[cnm13] exclude_package FAILED: $pkg $it") }
+                    .onSuccess {
+                        excludeOk++
+                        appendCoreLog("[cnm13] exclude_package ok: $pkg")
+                    }
+                    .onFailure {
+                        excludeFail++
+                        appendCoreLog("[cnm13] exclude_package FAILED: $pkg $it")
+                    }
             }
+            appendCoreLog(
+                "[cnm13] openTun mtu=${options.mtu} autoRoute=${options.autoRoute} " +
+                    "exclude ok=$excludeOk skip=$excludeSkip fail=$excludeFail " +
+                    "httpProxy=${options.isHTTPProxyEnabled}"
+            )
             // 排除自身流量进 TUN（v2rayNG 等成熟客户端做法；SFA 靠
             // protect，本应用双保险）：核心出站/DNS 直连底层网络，
             // 不依赖 protect 成功、不回环。代价是 cnm13 自身流量
